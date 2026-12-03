@@ -1,0 +1,97 @@
+pub mod cache;
+pub mod ledger;
+pub mod proxy;
+
+use app_db::DbError;
+use app_providers::ProviderError;
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde_json::json;
+use thiserror::Error;
+
+pub use cache::{TtlCache, DEFAULT_CACHE_TTL_SECS};
+pub use ledger::{
+    apply_routing_fee_micros, compute_token_cost_micros, hash_api_key, reserve_credit,
+    settle_reservation, SettlementOutcome,
+};
+pub use proxy::{
+    build_router, dispatch_request, AppState, InProcessRouterUpstream, ReqwestUpstream,
+    UpstreamHttpResponse, UpstreamPayload, UpstreamTransport,
+};
+
+#[derive(Debug, Error)]
+pub enum GatewayError {
+    #[error("insufficient compute credit: available {available_micros} micros, requested {requested_micros} micros")]
+    InsufficientCredit {
+        available_micros: i64,
+        requested_micros: i64,
+    },
+
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+
+    #[error("reservation not found: {0}")]
+    ReservationNotFound(String),
+
+    #[error("reservation already settled or refunded: {0}")]
+    AlreadySettled(String),
+
+    #[error("upstream provider failure: {0}")]
+    UpstreamFailure(String),
+
+    #[error("provider routing error: {0}")]
+    Provider(#[from] ProviderError),
+
+    #[error("database error: {0}")]
+    Db(#[from] DbError),
+
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+impl IntoResponse for GatewayError {
+    fn into_response(self) -> Response {
+        let (status, code, extra) = match &self {
+            Self::InsufficientCredit {
+                available_micros,
+                requested_micros,
+            } => (
+                StatusCode::PAYMENT_REQUIRED,
+                "insufficient_credit",
+                Some(json!({
+                    "available_micros": available_micros,
+                    "requested_micros": requested_micros,
+                    "x402_supported": true,
+                })),
+            ),
+            Self::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "unauthorized", None),
+            Self::InvalidRequest(_) => (StatusCode::BAD_REQUEST, "invalid_request", None),
+            Self::ReservationNotFound(_) => (StatusCode::NOT_FOUND, "reservation_not_found", None),
+            Self::AlreadySettled(_) => (StatusCode::CONFLICT, "already_settled", None),
+            Self::UpstreamFailure(_) => (StatusCode::BAD_GATEWAY, "upstream_failure", None),
+            Self::Provider(ProviderError::NoEligibleRoute(_)) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "no_eligible_route", None)
+            }
+            Self::Provider(_) => (StatusCode::BAD_REQUEST, "provider_error", None),
+            Self::Db(_) | Self::Sqlite(_) => {
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal_db_error", None)
+            }
+        };
+
+        let body = json!({
+            "error": {
+                "message": self.to_string(),
+                "type": code,
+                "details": extra,
+            }
+        });
+
+        (status, Json(body)).into_response()
+    }
+}
