@@ -1,0 +1,11 @@
+[package]
+name = "app-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+app-config = { path = "../app-config" }
+rusqlite.workspace = true
+serde.workspace = true
+thiserror.workspace = true
