@@ -1,0 +1,6 @@
+/target/
+/local.db*
+/node_modules/
+/.next/
+/.superpowers/
+.DS_Store
