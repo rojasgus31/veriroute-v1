@@ -8,6 +8,7 @@ license.workspace = true
 app-config = { path = "../app-config" }
 app-db = { path = "../app-db" }
 app-providers = { path = "../app-providers" }
+app-solana = { path = "../app-solana" }
 axum.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
@@ -21,3 +22,6 @@ thiserror.workspace = true
 tokio.workspace = true
 tower-service.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+bs58.workspace = true

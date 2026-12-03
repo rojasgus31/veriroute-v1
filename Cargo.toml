@@ -4,6 +4,7 @@ members = [
     "crates/app-config",
     "crates/app-db",
     "crates/app-providers",
+    "crates/app-solana",
     "crates/app-gateway",
 ]
 
@@ -14,7 +15,10 @@ license = "MIT"
 
 [workspace.dependencies]
 axum = "0.7"
+base64 = "0.22"
+bs58 = "0.5"
 bytes = "1.9"
+ed25519-dalek = "2.1"
 futures-util = "0.3"
 hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }

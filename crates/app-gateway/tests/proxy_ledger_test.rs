@@ -405,3 +405,158 @@ async fn serves_cached_models_and_returns_402_on_insufficient_paid_credit_while_
     .await;
     assert_eq!(free_res.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn http_402_challenge_to_token_2022_burn_activation_and_409_replay_rejection() {
+    let mock_upstream = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async move {
+            Json(serde_json::json!({
+                "id": "cmpl-after-burn",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "Paid via CREDIT burn"}}],
+                "usage": {"total_tokens": 1000}
+            }))
+        }),
+    );
+
+    let owner_wallet = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+    let db = Database::open_in_memory().unwrap();
+    db.insert_provider(&ProviderRow {
+        id: "prov_solana_gpu".to_string(),
+        name: "Solana GPU Cluster".to_string(),
+        endpoint_url: format!("{}://solana-gpu.test/v1", "https"),
+        payout_wallet: Some(owner_wallet.to_string()),
+        model_creator_wallet: None,
+        trust_score: 98,
+        canary_breached: false,
+        is_seeded: false,
+        created_at: 1_764_800_000,
+    })
+    .unwrap();
+
+    db.insert_provider_model(&ProviderModelRow {
+        id: "prov_solana_gpu:deepseek-r1".to_string(),
+        provider_id: "prov_solana_gpu".to_string(),
+        model_slug: "deepseek-r1".to_string(),
+        upstream_model_id: "deepseek-r1-v1".to_string(),
+        price_micros_per_million: 100_000_000, // 1,000 tokens = 100,000 + 3% = 103,000 micros
+        avg_latency_ms: 95,
+        supports_zero_retention: true,
+        is_free_demo: false,
+    })
+    .unwrap();
+
+    let raw_key = "vr_solana_agent_key";
+    db.insert_api_key(&ApiKeyRow {
+        id: "key_solana_1".to_string(),
+        key_hash: hash_api_key(raw_key),
+        owner_wallet: owner_wallet.to_string(),
+        balance_micros: 0,
+        created_at: 1_764_800_000,
+    })
+    .unwrap();
+
+    let brand = get_brand_config_from_map(&HashMap::new());
+    let solana_cfg = app_solana::SolanaSettlementConfig::default_for_brand(&brand);
+    let mock_solana = Arc::new(app_solana::MockSolanaVerifier::new());
+
+    let burn_sig = bs58::encode([0x77u8; 64]).into_string();
+    mock_solana.register_burn(
+        &burn_sig,
+        app_solana::VerifiedBurnEvent {
+            mint: solana_cfg.credit_mint.clone(),
+            authority_wallet: owner_wallet.to_string(),
+            burned_micros: 1_000_000, // 1.00 CREDIT = $1.00
+        },
+    );
+
+    let state = Arc::new(AppState::with_mock_upstream_and_solana(
+        brand,
+        solana_cfg,
+        mock_solana,
+        db,
+        mock_upstream,
+    ));
+    let gw_router = build_router(state.clone());
+
+    // 1) Initial request with 0 balance receives HTTP 402 + x-payment-required header
+    let initial_402 = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "model": "deepseek-r1",
+                    "messages": [{"role": "user", "content": "prove it"}]
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(initial_402.status(), StatusCode::PAYMENT_REQUIRED);
+    assert!(initial_402.headers().get("x-payment-required").is_some());
+
+    // 2) Activate 1.00 CREDIT Token-2022 burn -> 200 OK
+    let burn_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/credits/activate-burn")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "tx_signature": burn_sig })).unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(burn_res.status(), StatusCode::OK);
+    assert_eq!(
+        state.available_balance_micros("key_solana_1").await.unwrap(),
+        1_000_000
+    );
+
+    // 3) Replaying the same burn tx signature returns HTTP 409 Conflict
+    let replay_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/credits/activate-burn")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "tx_signature": burn_sig })).unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(replay_res.status(), StatusCode::CONFLICT);
+
+    // 4) Inference now succeeds (200 OK) and deducts 103,000 micros ($0.10 + 300 bps fee)
+    let paid_ok = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "model": "deepseek-r1",
+                    "messages": [{"role": "user", "content": "prove it"}]
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(paid_ok.status(), StatusCode::OK);
+    assert_eq!(
+        state.available_balance_micros("key_solana_1").await.unwrap(),
+        897_000
+    );
+}

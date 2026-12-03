@@ -4,6 +4,7 @@ pub mod proxy;
 
 use app_db::DbError;
 use app_providers::ProviderError;
+use app_solana::SolanaError;
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -48,6 +49,9 @@ pub enum GatewayError {
     #[error("provider routing error: {0}")]
     Provider(#[from] ProviderError),
 
+    #[error("solana settlement error: {0}")]
+    Solana(#[from] SolanaError),
+
     #[error("database error: {0}")]
     Db(#[from] DbError),
 
@@ -79,6 +83,30 @@ impl IntoResponse for GatewayError {
                 (StatusCode::SERVICE_UNAVAILABLE, "no_eligible_route", None)
             }
             Self::Provider(_) => (StatusCode::BAD_REQUEST, "provider_error", None),
+            Self::Solana(SolanaError::ReplaySignature(_)) => {
+                (StatusCode::CONFLICT, "replay_signature", None)
+            }
+            Self::Solana(SolanaError::WalletMismatch { .. }) => {
+                (StatusCode::FORBIDDEN, "wallet_mismatch", None)
+            }
+            Self::Solana(SolanaError::InsufficientPayment {
+                required_micros,
+                paid_micros,
+            }) => (
+                StatusCode::PAYMENT_REQUIRED,
+                "insufficient_x402_payment",
+                Some(json!({
+                    "required_micros": required_micros,
+                    "paid_micros": paid_micros,
+                })),
+            ),
+            Self::Solana(SolanaError::TransactionNotFound(_)) => {
+                (StatusCode::NOT_FOUND, "transaction_not_found", None)
+            }
+            Self::Solana(SolanaError::RpcError(_)) => {
+                (StatusCode::BAD_GATEWAY, "solana_rpc_error", None)
+            }
+            Self::Solana(_) => (StatusCode::BAD_REQUEST, "solana_validation_error", None),
             Self::Db(_) | Self::Sqlite(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_db_error", None)
             }

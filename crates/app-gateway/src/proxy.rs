@@ -6,17 +6,23 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use app_config::BrandConfig;
 use app_db::Database;
 use app_providers::select_best_route_from_db;
+use app_solana::{
+    apply_verified_burn, apply_verified_x402_transfer, build_x402_challenge,
+    validate_tx_signature_shape, CreditActivationReceipt, JsonRpcSolanaVerifier,
+    SolanaRpcVerifier, SolanaSettlementConfig,
+};
 use axum::{
     body::{to_bytes, Body},
     extract::State,
     http::{header, HeaderMap, HeaderValue, Request, StatusCode},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use bytes::Bytes;
 use futures_util::{future::poll_fn, stream, Stream, StreamExt};
 use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tower_service::Service;
@@ -195,6 +201,8 @@ pub async fn dispatch_request(router: &Router, req: Request<Body>) -> Response {
 
 pub struct AppState {
     brand: BrandConfig,
+    solana_cfg: SolanaSettlementConfig,
+    solana_verifier: Arc<dyn SolanaRpcVerifier>,
     db: Mutex<Database>,
     json_cache: TtlCache<String, Value>,
     upstream: Arc<dyn UpstreamTransport>,
@@ -202,12 +210,40 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(brand: BrandConfig, db: Database) -> Self {
-        Self::with_upstream(brand, db, Arc::new(ReqwestUpstream::new()))
+        let solana_cfg = SolanaSettlementConfig::from_env_and_brand(&brand);
+        let solana_verifier = Arc::new(JsonRpcSolanaVerifier::new(solana_cfg.rpc_url.clone()));
+        Self::with_components(
+            brand,
+            solana_cfg,
+            solana_verifier,
+            db,
+            Arc::new(ReqwestUpstream::new()),
+        )
     }
 
     pub fn with_mock_upstream(brand: BrandConfig, db: Database, upstream_router: Router) -> Self {
-        Self::with_upstream(
+        let solana_cfg = SolanaSettlementConfig::default_for_brand(&brand);
+        let solana_verifier = Arc::new(JsonRpcSolanaVerifier::new(solana_cfg.rpc_url.clone()));
+        Self::with_components(
             brand,
+            solana_cfg,
+            solana_verifier,
+            db,
+            Arc::new(InProcessRouterUpstream::new(upstream_router)),
+        )
+    }
+
+    pub fn with_mock_upstream_and_solana(
+        brand: BrandConfig,
+        solana_cfg: SolanaSettlementConfig,
+        solana_verifier: Arc<dyn SolanaRpcVerifier>,
+        db: Database,
+        upstream_router: Router,
+    ) -> Self {
+        Self::with_components(
+            brand,
+            solana_cfg,
+            solana_verifier,
             db,
             Arc::new(InProcessRouterUpstream::new(upstream_router)),
         )
@@ -218,8 +254,22 @@ impl AppState {
         db: Database,
         upstream: Arc<dyn UpstreamTransport>,
     ) -> Self {
+        let solana_cfg = SolanaSettlementConfig::from_env_and_brand(&brand);
+        let solana_verifier = Arc::new(JsonRpcSolanaVerifier::new(solana_cfg.rpc_url.clone()));
+        Self::with_components(brand, solana_cfg, solana_verifier, db, upstream)
+    }
+
+    pub fn with_components(
+        brand: BrandConfig,
+        solana_cfg: SolanaSettlementConfig,
+        solana_verifier: Arc<dyn SolanaRpcVerifier>,
+        db: Database,
+        upstream: Arc<dyn UpstreamTransport>,
+    ) -> Self {
         Self {
             brand,
+            solana_cfg,
+            solana_verifier,
             db: Mutex::new(db),
             json_cache: TtlCache::new(Duration::from_secs(DEFAULT_CACHE_TTL_SECS), 128),
             upstream,
@@ -228,6 +278,10 @@ impl AppState {
 
     pub fn brand(&self) -> &BrandConfig {
         &self.brand
+    }
+
+    pub fn solana_config(&self) -> &SolanaSettlementConfig {
+        &self.solana_cfg
     }
 
     pub fn db_mutex(&self) -> &Mutex<Database> {
@@ -250,6 +304,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/health", get(health_handler))
         .route("/v1/models", get(list_models_handler))
         .route("/v1/providers/leaderboard", get(leaderboard_handler))
+        .route("/v1/credits/activate-burn", post(activate_burn_handler))
+        .route("/v1/credits/x402-settle", post(x402_settle_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
         .with_state(state)
 }
@@ -277,6 +333,24 @@ fn extract_bearer_token(headers: &HeaderMap) -> Result<String, GatewayError> {
     Ok(token.to_string())
 }
 
+async fn resolve_api_key_id_from_headers(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<String, GatewayError> {
+    let raw_key = extract_bearer_token(headers)?;
+    let key_hash = hash_api_key(&raw_key);
+    let db = state.db.lock().await;
+    let api_key_id: Option<String> = db
+        .connection()
+        .query_row(
+            "SELECT id FROM api_keys WHERE key_hash = ?1",
+            params![key_hash],
+            |r| r.get(0),
+        )
+        .optional()?;
+    api_key_id.ok_or_else(|| GatewayError::Unauthorized("invalid API key".to_string()))
+}
+
 fn resolve_upstream_api_key(provider_id: &str) -> Option<String> {
     let env_name = match provider_id {
         "openrouter-free" => "OPENROUTER_API_KEY",
@@ -288,6 +362,67 @@ fn resolve_upstream_api_key(provider_id: &str) -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Deserialize)]
+struct ActivateBurnRequest {
+    tx_signature: String,
+}
+
+async fn activate_burn_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<ActivateBurnRequest>,
+) -> Result<Json<CreditActivationReceipt>, GatewayError> {
+    let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
+    let normalized_sig = validate_tx_signature_shape(&req.tx_signature)?;
+    let burn_ev = state
+        .solana_verifier
+        .verify_credit_burn(&normalized_sig, &state.solana_cfg.credit_mint)
+        .await?;
+
+    let receipt = {
+        let db = state.db.lock().await;
+        apply_verified_burn(&db, &normalized_sig, &burn_ev, &api_key_id, now_unix_ts())?
+    };
+    Ok(Json(receipt))
+}
+
+#[derive(Debug, Deserialize)]
+struct X402SettleRequest {
+    tx_signature: String,
+    #[serde(default)]
+    min_required_micros: i64,
+}
+
+async fn x402_settle_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<X402SettleRequest>,
+) -> Result<Json<CreditActivationReceipt>, GatewayError> {
+    let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
+    let normalized_sig = validate_tx_signature_shape(&req.tx_signature)?;
+    let transfer_ev = state
+        .solana_verifier
+        .verify_usdc_transfer(
+            &normalized_sig,
+            &state.solana_cfg.usdc_mint,
+            &state.solana_cfg.treasury_usdc_account,
+        )
+        .await?;
+
+    let receipt = {
+        let db = state.db.lock().await;
+        apply_verified_x402_transfer(
+            &db,
+            &normalized_sig,
+            &transfer_ev,
+            &api_key_id,
+            req.min_required_micros.max(1),
+            now_unix_ts(),
+        )?
+    };
+    Ok(Json(receipt))
 }
 
 async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -504,6 +639,41 @@ fn inspect_sse_line(line: &str, guard: &mut StreamSettlementGuard) {
     }
 }
 
+fn build_402_challenge_response(
+    state: &AppState,
+    available_micros: i64,
+    requested_micros: i64,
+) -> Response {
+    let shortfall = (requested_micros - available_micros).max(1);
+    let challenge = build_x402_challenge(
+        &state.brand,
+        &state.solana_cfg,
+        shortfall,
+        "/v1/chat/completions",
+    );
+    let header_b64 = challenge.to_header_base64();
+    let body = json!({
+        "error": {
+            "message": format!(
+                "insufficient compute credit: available {available_micros} micros, requested {requested_micros} micros"
+            ),
+            "type": "insufficient_credit",
+            "details": {
+                "available_micros": available_micros,
+                "requested_micros": requested_micros,
+                "x402_supported": true,
+                "x402_challenge": challenge,
+            }
+        }
+    });
+
+    let mut resp = (StatusCode::PAYMENT_REQUIRED, Json(body)).into_response();
+    if let Ok(hv) = HeaderValue::from_str(&header_b64) {
+        resp.headers_mut().insert("x-payment-required", hv);
+    }
+    resp
+}
+
 async fn chat_completions_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -593,7 +763,21 @@ async fn chat_completions_handler(
             }
         };
 
-        reserve_credit(&db, &reservation_id, &api_key_id, hold_micros, now_unix_ts())?;
+        match reserve_credit(&db, &reservation_id, &api_key_id, hold_micros, now_unix_ts()) {
+            Ok(_) => {}
+            Err(GatewayError::InsufficientCredit {
+                available_micros,
+                requested_micros,
+            }) => {
+                drop(db);
+                return Ok(build_402_challenge_response(
+                    &state,
+                    available_micros,
+                    requested_micros,
+                ));
+            }
+            Err(other) => return Err(other),
+        }
         selected_route
     };
 
