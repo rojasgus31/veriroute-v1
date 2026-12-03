@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/app-config",
     "crates/app-db",
+    "crates/app-providers",
 ]
 
 [workspace.package]

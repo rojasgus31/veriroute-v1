@@ -1,0 +1,269 @@
+use app_config::BrandConfig;
+use app_db::{Database, ProviderModelRow, ProviderRow};
+use rusqlite::params;
+
+use crate::ProviderError;
+
+#[derive(Debug, Clone)]
+pub struct SeedModelSpec {
+    pub model_slug: &'static str,
+    pub upstream_model_id: &'static str,
+    pub price_micros_per_million: i64,
+    pub avg_latency_ms: i64,
+    pub supports_zero_retention: bool,
+    pub is_free_demo: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SeedProviderSpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub tls: bool,
+    pub host: &'static str,
+    pub base_path: &'static str,
+    pub trust_score: i64,
+    pub models: Vec<SeedModelSpec>,
+}
+
+impl SeedProviderSpec {
+    pub fn endpoint_url(&self) -> String {
+        let scheme = if self.tls { "https" } else { "http" };
+        format!("{scheme}://{}{}", self.host, self.base_path)
+    }
+}
+
+pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
+    vec![
+        SeedProviderSpec {
+            id: "seed_openrouter_free",
+            name: "OpenRouter Free Tier",
+            tls: true,
+            host: "openrouter.ai",
+            base_path: "/api/v1",
+            trust_score: 94,
+            models: vec![
+                SeedModelSpec {
+                    model_slug: "deepseek-r1",
+                    upstream_model_id: "deepseek/deepseek-r1:free",
+                    price_micros_per_million: 0,
+                    avg_latency_ms: 420,
+                    supports_zero_retention: true,
+                    is_free_demo: true,
+                },
+                SeedModelSpec {
+                    model_slug: "llama-3.3-70b",
+                    upstream_model_id: "meta-llama/llama-3.3-70b-instruct:free",
+                    price_micros_per_million: 0,
+                    avg_latency_ms: 310,
+                    supports_zero_retention: true,
+                    is_free_demo: true,
+                },
+                SeedModelSpec {
+                    model_slug: "qwen-2.5-coder-32b",
+                    upstream_model_id: "qwen/qwen-2.5-coder-32b-instruct:free",
+                    price_micros_per_million: 0,
+                    avg_latency_ms: 290,
+                    supports_zero_retention: true,
+                    is_free_demo: true,
+                },
+            ],
+        },
+        SeedProviderSpec {
+            id: "seed_groq_free",
+            name: "Groq Free Developer Tier",
+            tls: true,
+            host: "api.groq.com",
+            base_path: "/openai/v1",
+            trust_score: 97,
+            models: vec![
+                SeedModelSpec {
+                    model_slug: "llama-3.3-70b",
+                    upstream_model_id: "llama-3.3-70b-versatile",
+                    price_micros_per_million: 0,
+                    avg_latency_ms: 95,
+                    supports_zero_retention: true,
+                    is_free_demo: true,
+                },
+                SeedModelSpec {
+                    model_slug: "qwen-qwq-32b",
+                    upstream_model_id: "qwen-qwq-32b",
+                    price_micros_per_million: 0,
+                    avg_latency_ms: 110,
+                    supports_zero_retention: true,
+                    is_free_demo: true,
+                },
+            ],
+        },
+        SeedProviderSpec {
+            id: "seed_gemini_free",
+            name: "Google Gemini Free OpenAI Endpoint",
+            tls: true,
+            host: "generativelanguage.googleapis.com",
+            base_path: "/v1beta/openai",
+            trust_score: 98,
+            models: vec![
+                SeedModelSpec {
+                    model_slug: "gemini-2.5-flash",
+                    upstream_model_id: "gemini-2.5-flash",
+                    price_micros_per_million: 0,
+                    avg_latency_ms: 160,
+                    supports_zero_retention: true,
+                    is_free_demo: true,
+                },
+            ],
+        },
+    ]
+}
+
+pub fn mainnet_paid_catalog() -> Vec<SeedProviderSpec> {
+    vec![
+        SeedProviderSpec {
+            id: "seed_alibaba_dashscope",
+            name: "Alibaba Cloud DashScope (Solana Payment Channels)",
+            tls: true,
+            host: "dashscope-intl.aliyuncs.com",
+            base_path: "/compatible-mode/v1",
+            trust_score: 95,
+            models: vec![
+                SeedModelSpec {
+                    model_slug: "qwen-2.5-coder-32b",
+                    upstream_model_id: "qwen2.5-coder-32b-instruct",
+                    price_micros_per_million: 180_000,
+                    avg_latency_ms: 190,
+                    supports_zero_retention: true,
+                    is_free_demo: false,
+                },
+                SeedModelSpec {
+                    model_slug: "deepseek-r1",
+                    upstream_model_id: "deepseek-r1",
+                    price_micros_per_million: 550_000,
+                    avg_latency_ms: 280,
+                    supports_zero_retention: true,
+                    is_free_demo: false,
+                },
+            ],
+        },
+        SeedProviderSpec {
+            id: "seed_together",
+            name: "Together AI",
+            tls: true,
+            host: "api.together.xyz",
+            base_path: "/v1",
+            trust_score: 96,
+            models: vec![SeedModelSpec {
+                model_slug: "llama-3.3-70b",
+                upstream_model_id: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                price_micros_per_million: 880_000,
+                avg_latency_ms: 175,
+                supports_zero_retention: true,
+                is_free_demo: false,
+            }],
+        },
+        SeedProviderSpec {
+            id: "seed_deepinfra",
+            name: "DeepInfra",
+            tls: true,
+            host: "api.deepinfra.com",
+            base_path: "/v1/openai",
+            trust_score: 95,
+            models: vec![SeedModelSpec {
+                model_slug: "deepseek-r1",
+                upstream_model_id: "deepseek-ai/DeepSeek-R1",
+                price_micros_per_million: 500_000,
+                avg_latency_ms: 240,
+                supports_zero_retention: true,
+                is_free_demo: false,
+            }],
+        },
+        SeedProviderSpec {
+            id: "seed_fireworks",
+            name: "Fireworks AI",
+            tls: true,
+            host: "api.fireworks.ai",
+            base_path: "/inference/v1",
+            trust_score: 97,
+            models: vec![SeedModelSpec {
+                model_slug: "llama-3.3-70b",
+                upstream_model_id: "accounts/fireworks/models/llama-v3p3-70b-instruct",
+                price_micros_per_million: 900_000,
+                avg_latency_ms: 130,
+                supports_zero_retention: true,
+                is_free_demo: false,
+            }],
+        },
+        SeedProviderSpec {
+            id: "seed_venice",
+            name: "Venice Zero-Retention Inference",
+            tls: true,
+            host: "api.venice.ai",
+            base_path: "/api/v1",
+            trust_score: 96,
+            models: vec![SeedModelSpec {
+                model_slug: "llama-3.3-70b",
+                upstream_model_id: "llama-3.3-70b",
+                price_micros_per_million: 700_000,
+                avg_latency_ms: 210,
+                supports_zero_retention: true,
+                is_free_demo: false,
+            }],
+        },
+    ]
+}
+
+pub fn seed_database(db: &Database, cfg: &BrandConfig) -> Result<usize, ProviderError> {
+    let specs = if cfg.free_tier_demo_mode {
+        free_demo_catalog()
+    } else {
+        mainnet_paid_catalog()
+    };
+
+    let mut inserted_models = 0usize;
+    let now_ts = 1_764_800_000i64;
+
+    for spec in specs {
+        let exists: bool = db.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1)",
+            params![spec.id],
+            |r| r.get(0),
+        )?;
+
+        if !exists {
+            db.insert_provider(&ProviderRow {
+                id: spec.id.to_string(),
+                name: spec.name.to_string(),
+                endpoint_url: spec.endpoint_url(),
+                payout_wallet: None,
+                model_creator_wallet: None,
+                trust_score: spec.trust_score,
+                canary_breached: false,
+                is_seeded: true,
+                created_at: now_ts,
+            })?;
+        }
+
+        for m in spec.models {
+            let model_row_id = format!("{}:{}", spec.id, m.model_slug);
+            let model_exists: bool = db.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM provider_models WHERE id = ?1)",
+                params![model_row_id],
+                |r| r.get(0),
+            )?;
+
+            if !model_exists {
+                db.insert_provider_model(&ProviderModelRow {
+                    id: model_row_id,
+                    provider_id: spec.id.to_string(),
+                    model_slug: m.model_slug.to_string(),
+                    upstream_model_id: m.upstream_model_id.to_string(),
+                    price_micros_per_million: m.price_micros_per_million,
+                    avg_latency_ms: m.avg_latency_ms,
+                    supports_zero_retention: m.supports_zero_retention,
+                    is_free_demo: m.is_free_demo,
+                })?;
+                inserted_models += 1;
+            }
+        }
+    }
+
+    Ok(inserted_models)
+}
