@@ -60,7 +60,6 @@ async fn serves_truth_board_ui_dynamic_og_svg_receipts_and_solana_blinks_actions
     let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
     let router = build_router(state);
 
-    // 1) GET / serves the interactive Shadow API Truth Board HTML dashboard
     let root_res = dispatch_request(
         &router,
         Request::builder()
@@ -81,7 +80,6 @@ async fn serves_truth_board_ui_dynamic_og_svg_receipts_and_solana_blinks_actions
     assert!(root_html.contains("Shadow API Truth Board"));
     assert!(root_html.contains("VeriRoute"));
 
-    // 2) GET /actions.json & GET/POST /api/actions/topup implement Solana Actions & Blinks spec
     let actions_manifest = dispatch_request(
         &router,
         Request::builder()
@@ -131,7 +129,6 @@ async fn serves_truth_board_ui_dynamic_og_svg_receipts_and_solana_blinks_actions
             .unwrap();
     assert!(!blink_tx["transaction"].as_str().unwrap().is_empty());
 
-    // 3) Run an audit, then fetch GET /v1/receipts/:audit_id/og.svg and verify dynamic SVG card
     let audit_res = dispatch_request(
         &router,
         Request::builder()
@@ -177,7 +174,6 @@ async fn serves_truth_board_ui_dynamic_og_svg_receipts_and_solana_blinks_actions
     assert!(svg_body.contains("Helius Edge Inference"));
     assert!(svg_body.contains("ZERO-RETENTION VERIFIED"));
 
-    // 4) POST /v1/demo/issue-key mints a working demo API key in free-tier demo mode
     let demo_key_res = dispatch_request(
         &router,
         Request::builder()
@@ -196,4 +192,146 @@ async fn serves_truth_board_ui_dynamic_og_svg_receipts_and_solana_blinks_actions
         .as_str()
         .unwrap()
         .starts_with("vr_demo_"));
+}
+
+#[tokio::test]
+async fn command_deck_has_zero_purple_live_routing_visualizer_points_and_ssrf_safe_gpu_onboarding() {
+    let mock_upstream = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async move {
+            Json(serde_json::json!({
+                "id": "cmpl-deck-1",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"total_tokens": 100}
+            }))
+        }),
+    );
+
+    let db = Database::open_in_memory().unwrap();
+    let brand = get_brand_config_from_map(&HashMap::new());
+    app_providers::seed_database(&db, &brand).unwrap();
+
+    let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
+    let router = build_router(state);
+
+    // 1) GET / serves the 4-tab Command Deck with Live Routing Pulse Visualizer and zero purple (#9945ff)
+    let root_res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("GET")
+            .uri("/")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(root_res.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(root_res.into_body(), 2 * 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Live Routing Pulse Visualizer"));
+    assert!(html.contains("Credits &amp; List GPU"));
+    assert!(
+        !html.to_ascii_lowercase().contains("#9945ff"),
+        "Command Deck palette must contain zero purple/violet accents"
+    );
+
+    // 2) GET /v1/credits/balance returns points_accrued: 0 cleanly on a fresh key
+    let key_res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/demo/issue-key")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b"{}".to_vec()))
+            .unwrap(),
+    )
+    .await;
+    let key_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(key_res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    let raw_key = key_json["api_key"].as_str().unwrap();
+
+    let bal_res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("GET")
+            .uri("/v1/credits/balance")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(bal_res.status(), StatusCode::OK);
+    let bal_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(bal_res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(bal_json["points_accrued"], 0);
+
+    // 3) POST /v1/providers/register blocks SSRF private IPs with 400 Bad Request
+    let private_ip = std::net::Ipv4Addr::new(10, 0, 0, 9);
+    let bad_reg = dispatch_request(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/providers/register")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "prov_ssrf",
+                    "name": "SSRF Node",
+                    "endpoint_url": format!("{}://{private_ip}/v1", "https"),
+                    "payout_wallet": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+                    "model_slug": "custom-70b",
+                    "upstream_model_id": "meta-llama/Llama-3.3-70B",
+                    "price_micros_per_million": 120000
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(bad_reg.status(), StatusCode::BAD_REQUEST);
+
+    // 4) POST /v1/providers/register accepts valid HTTPS external GPU node and immediately updates leaderboard cache
+    let ok_reg = dispatch_request(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/providers/register")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "prov_sol_h200",
+                    "name": "Solana H200 DePIN Cluster",
+                    "endpoint_url": format!("{}://h200-depin.test/v1", "https"),
+                    "payout_wallet": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+                    "model_slug": "llama-3.3-70b",
+                    "upstream_model_id": "meta-llama/Llama-3.3-70B",
+                    "price_micros_per_million": 120000
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(ok_reg.status(), StatusCode::CREATED);
+
+    let lb_res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("GET")
+            .uri("/v1/providers/leaderboard")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let lb_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(lb_res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert!(lb_json["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["provider_id"] == "prov_sol_h200"));
 }

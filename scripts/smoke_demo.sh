@@ -16,4 +16,4 @@ MCP_OUTPUT=$(printf '%s\n%s\n%s\n' \
 
 echo "$MCP_OUTPUT" | grep -q '"protocolVersion":"2024-11-05"'
 echo "$MCP_OUTPUT" | grep -q 'seed_openrouter_free'
-echo '==> Smoke verification passed ($0.00 infra cost, all 19 workspace tests + live MCP session green).'
+echo '==> Smoke verification passed ($0.00 infra cost, all 21 workspace tests + live MCP session green).'

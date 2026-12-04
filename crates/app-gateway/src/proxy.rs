@@ -6,7 +6,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use app_config::{micros_to_usd, BrandConfig};
 use app_db::Database;
-use app_providers::{free_demo_catalog, select_best_route_from_db};
+use app_providers::{
+    free_demo_catalog, register_external_provider, select_best_route_from_db, ModelListingInput,
+    RegisterProviderInput,
+};
 use app_solana::{
     apply_verified_burn, apply_verified_x402_transfer, build_x402_challenge,
     validate_tx_signature_shape, AuthoritySigner, CreditActivationReceipt, JsonRpcSolanaVerifier,
@@ -505,6 +508,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/models", get(list_models_handler))
         .route("/v1/providers/leaderboard", get(leaderboard_handler))
+        .route("/v1/providers/register", post(register_provider_handler))
         .route("/v1/audits", get(list_audits_handler))
         .route("/v1/audits/run", post(run_provider_audit_handler))
         .route(
@@ -643,20 +647,100 @@ async fn get_credit_balance_handler(
     headers: HeaderMap,
 ) -> Result<Json<Value>, GatewayError> {
     let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
-    let (owner_wallet, balance_micros) = {
+    let (owner_wallet, balance_micros, points_accrued) = {
         let db = state.db.lock().await;
-        db.connection().query_row(
+        let (owner_wallet, balance_micros) = db.connection().query_row(
             "SELECT owner_wallet, balance_micros FROM api_keys WHERE id = ?1",
             params![api_key_id],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-        )?
+        )?;
+        let points_accrued: i64 = db.connection().query_row(
+            "SELECT COALESCE(SUM(points), 0) FROM points_ledger WHERE wallet_or_key_id = ?1 OR wallet_or_key_id = ?2",
+            params![owner_wallet, api_key_id],
+            |r| r.get(0),
+        )?;
+        (owner_wallet, balance_micros, points_accrued)
     };
     Ok(Json(json!({
         "api_key_id": api_key_id,
         "owner_wallet": owner_wallet,
         "balance_micros": balance_micros,
         "balance_usd": micros_to_usd(balance_micros),
+        "points_accrued": points_accrued,
     })))
+}
+
+#[derive(Debug, Deserialize)]
+struct RegisterProviderHttpRequest {
+    id: Option<String>,
+    name: String,
+    endpoint_url: String,
+    payout_wallet: String,
+    model_creator_wallet: Option<String>,
+    model_slug: Option<String>,
+    upstream_model_id: Option<String>,
+    price_micros_per_million: Option<i64>,
+    supports_zero_retention: Option<bool>,
+    models: Option<Vec<ModelListingInput>>,
+}
+
+async fn register_provider_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RegisterProviderHttpRequest>,
+) -> Result<(StatusCode, Json<Value>), GatewayError> {
+    let generated_id = req
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| format!("prov_{}", &Uuid::new_v4().simple().to_string()[..10]));
+
+    let models = if let Some(explicit_models) = req.models {
+        explicit_models
+    } else if let Some(slug) = req.model_slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let upstream = req
+            .upstream_model_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(slug)
+            .to_string();
+        vec![ModelListingInput {
+            model_slug: slug.to_string(),
+            upstream_model_id: upstream,
+            price_micros_per_million: req.price_micros_per_million.unwrap_or(100_000),
+            supports_zero_retention: req.supports_zero_retention.unwrap_or(true),
+        }]
+    } else {
+        Vec::new()
+    };
+
+    let input = RegisterProviderInput {
+        id: generated_id,
+        name: req.name,
+        endpoint_url: req.endpoint_url,
+        payout_wallet: req.payout_wallet,
+        model_creator_wallet: req.model_creator_wallet,
+        models,
+        created_at: now_unix_ts(),
+    };
+
+    let provider_row = {
+        let db = state.db.lock().await;
+        register_external_provider(&db, input)?
+    };
+
+    state.invalidate_cache("v1_models");
+    state.invalidate_cache("v1_leaderboard");
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "status": "registered",
+            "provider": provider_row,
+        })),
+    ))
 }
 
 #[derive(Debug, Deserialize)]

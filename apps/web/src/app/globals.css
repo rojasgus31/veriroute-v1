@@ -1,12 +1,23 @@
 :root {
-  --bg: #070b14;
-  --panel: #0f172a;
-  --border: #1e293b;
-  --text: #f8fafc;
-  --muted: #94a3b8;
-  --green: #14f195;
-  --purple: #9945ff;
-  --red: #ff4d6d;
+  --bg: #05070B;
+  --panel: #0B101B;
+  --panel-2: #101827;
+  --border: #1C283E;
+  --border-strong: #273854;
+  --text: #F8FAFC;
+  --text-soft: #CBD5E1;
+  --muted: #8B9BB4;
+  --green: #00FFA3;
+  --emerald: #00FFA3;
+  --emerald-dim: rgba(0, 255, 163, 0.12);
+  --cyan: #38BDF8;
+  --cyan-dim: rgba(56, 189, 248, 0.12);
+  --amber: #F59E0B;
+  --amber-dim: rgba(245, 158, 11, 0.14);
+  --red: #FF3B5C;
+  --crimson: #FF3B5C;
+  --crimson-dim: rgba(255, 59, 92, 0.14);
+  --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
 }
 
 * {
@@ -18,12 +29,49 @@ body {
   margin: 0;
   padding: 0;
   background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 70% 38% at 50% -8%, rgba(0, 255, 163, 0.09), transparent 65%),
+    radial-gradient(ellipse 45% 28% at 88% 6%, rgba(56, 189, 248, 0.07), transparent 60%),
+    radial-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 26px 26px;
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
 }
 
 a {
-  color: var(--green);
+  color: var(--emerald);
   text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+@keyframes routePulse {
+  from {
+    stroke-dashoffset: 56;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.pulse-line {
+  stroke-dasharray: 10 18;
+  animation: routePulse 1.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .pulse-line {
+    animation: none !important;
+  }
 }
