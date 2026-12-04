@@ -386,9 +386,9 @@ async fn resolve_api_key_id_from_headers(
 
 fn resolve_upstream_api_key(provider_id: &str) -> Option<String> {
     let env_name = match provider_id {
-        "openrouter-free" => "OPENROUTER_API_KEY",
-        "groq-free" => "GROQ_API_KEY",
-        "gemini-free" => "GEMINI_API_KEY",
+        "seed_openrouter_free" | "openrouter-free" => "OPENROUTER_API_KEY",
+        "seed_groq_free" | "groq-free" => "GROQ_API_KEY",
+        "seed_gemini_free" | "gemini-free" => "GEMINI_API_KEY",
         _ => "UPSTREAM_API_KEY",
     };
     std::env::var(env_name)

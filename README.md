@@ -1,54 +1,85 @@
 # VeriRoute
 
-Open, verifiable AI inference marketplace and `x402` settlement router built in Rust on Solana.
+Open, verifiable AI inference marketplace, zero-retention canary auditor, and `x402` settlement router built in Rust on Solana.
 
 ## Overview
 
-VeriRoute provides a unified OpenAI-compatible API and Model Context Protocol (MCP) server across independent AI inference providers while continuously auditing provider honesty:
+VeriRoute provides a unified OpenAI-compatible streaming API, interactive **Shadow API Truth Board**, and single-binary **Model Context Protocol (MCP)** server across independent AI inference providers while continuously auditing provider honesty:
 
-- **Zero-Retention Canary Traps:** Detects providers or downstream logging pipelines that scrape or fetch private URLs inside zero-data-retention prompts.
-- **Deterministic Model Fingerprinting:** Probes endpoints at `temperature = 0, seed = 42` alongside optional hardware TEE attestation headers to detect silent model downgrades or quantization swaps.
-- **Solana Settlement (`x402` & `SPL Token-2022`):** Supports machine-to-machine `HTTP 402` (`x402`) challenges, offchain Ed25519 Solana Payment Channel cumulative vouchers, and replay-protected `CREDIT` (`1 CREDIT = $1.00` compute) `BurnChecked` activation, anchoring provider audit receipts via Solana Attestations.
+- **Zero-Retention Canary Traps:** Embeds single-use honeypot URLs inside synthetic zero-retention prompts. Any provider or downstream logging pipeline that fetches or scrapes prompt URLs is immediately slashed to `0` trust, banned from routing, and recorded on a signed breach receipt.
+- **Deterministic Model Fingerprinting:** Probes endpoints at `temperature = 0, seed = 42` alongside optional hardware TEE attestation inspection to detect silent model downgrades or quantized weight swaps.
+- **Solana Settlement (`x402`, Payment Channels & `SPL Token-2022`):** Supports machine-to-machine `HTTP 402` (`x-payment-required`) challenges, sub-millisecond Ed25519 Solana Payment Channel cumulative "bar tab" vouchers, replay-protected `CREDIT` (`1 CREDIT = $1.00` compute) `BurnChecked` activation, and **Solana Actions & Blinks** (`/api/actions/topup`).
 
-See [`docs/specs/2026-12-03-verifiable-inference-marketplace-design.md`](docs/specs/2026-12-03-verifiable-inference-marketplace-design.md) for the full architecture and security invariants.
+See [`docs/specs/2026-12-03-verifiable-inference-marketplace-design.md`](docs/specs/2026-12-03-verifiable-inference-marketplace-design.md) for the complete architecture and security invariants.
 
 ## Workspace Layout
 
 ```text
 crates/
-  app-config/     # Centralized brand, Solana cluster, fee bps, and micro-USD configuration
-  app-db/         # Embedded SQLite (WAL + FK enforced) schema and replay-safe signature store
+  app-config/     # Single-source brand, Solana cluster, fee bps, and micro-USD configuration
+  app-db/         # Embedded SQLite (WAL + FK enforced) 7-table schema and replay-safe signature store
   app-providers/  # SSRF-safe external provider onboarding, seed catalogs, and trust-weighted router
-  app-solana/     # SPL Token-2022 CREDIT burn verifier, x402 USDC settlement, and Ed25519 payment channels
-  app-gateway/    # Atomic micro-USD hold/settle ledger, 20s TTL cache, and Axum OpenAI JSON + SSE router
+  app-solana/     # SPL Token-2022 CREDIT burn verifier, x402 USDC settlement, Ed25519 channels & attestations
+  app-gateway/    # Atomic micro-USD hold/settle ledger, 20s TTL cache, Axum SSE router, OG cards & Blinks
+  app-mcp/        # Stdio JSON-RPC 2.0 MCP server for Claude Code, Cursor, Codex, and OpenClaw
+apps/
+  web/            # Next.js 15 + TypeScript + Solana Wallet Standard Truth Board & OpenGraph receipt routes
+scripts/
+  smoke_demo.sh   # End-to-end $0 local verification harness
 docs/
   specs/          # Architecture and security design specifications
 ```
 
-*(Next on the V1 roadmap: Task 5 canary & fingerprint attestation engine, Task 6 `apps/web` Shadow API Truth Board + Solana Blinks, and Task 7 `crates/app-mcp` stdio binary.)*
-
-## Gateway HTTP Endpoints (`crates/app-gateway`)
-
-- `GET /health` — Cluster, token symbols, fee basis points, and demo-mode health status
-- `GET /v1/models` — OpenAI-compatible model catalog (cached 20s TTL, excludes canary-breached providers)
-- `GET /v1/providers/leaderboard` — Provider trust scores, verification status, and disclosures (cached 20s TTL)
-- `POST /v1/chat/completions` — OpenAI-compatible JSON & `text/event-stream` SSE router with atomic credit holds, 100% `502` refunds, and `HTTP 402` (`x-payment-required`) challenges
-- `POST /v1/credits/activate-burn` — Replay-protected SPL Token-2022 `CREDIT` burn activation (`409 Conflict` on duplicate tx signatures)
-- `POST /v1/credits/x402-settle` — Replay-protected `x402` treasury USDC settlement
-
-## Quickstart & Verification
+## Quickstart (1-Command Local Visual Dashboard + API)
 
 Requires Rust `1.85+` (`edition = "2021"`).
 
 ```bash
-# Run all 16 workspace unit and integration tests
-cargo test --workspace
+# 1. Run all 19 workspace unit & integration tests + live MCP stdio smoke check
+bash scripts/smoke_demo.sh
 
-# Typecheck all library, binary, and test targets
-cargo check --workspace --all-targets
-
-# Start the local OpenAI-compatible gateway on 127.0.0.1:8080
+# 2. Start the gateway + built-in interactive Shadow API Truth Board on 127.0.0.1:8080
 cargo run -p app-gateway
+```
+
+Then open `127.0.0.1:8080` in your browser to view the **Shadow API Truth Board**, connect a Solana wallet (or mint a 1-click Devnet Demo API Key), trigger live canary probes, simulate a provider privacy leak, and inspect signed OpenGraph SVG audit receipts (`/v1/receipts/:audit_id/og.svg`) and Solana Blinks (`/api/actions/topup`).
+
+To optionally run the standalone Next.js App Router frontend in `apps/web` (with automatic API/Blink proxying to `:8080`):
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+## Gateway HTTP Endpoints (`crates/app-gateway`)
+
+- `GET /` — Built-in interactive dark-mode **Shadow API Truth Board** & `x402` playground
+- `GET /health` — Cluster, token symbols, fee basis points, and demo-mode health status
+- `GET /v1/models` — OpenAI-compatible model catalog (cached 20s TTL, excludes canary-breached providers)
+- `GET /v1/providers/leaderboard` — Provider trust scores, verification status, and disclosures (cached 20s TTL)
+- `POST /v1/chat/completions` — OpenAI-compatible JSON & `text/event-stream` SSE router with atomic credit holds, 100% `502` refunds, and `HTTP 402` (`x-payment-required`) challenges
+- `POST /v1/audits/run` & `GET /v1/audits` — Execute and inspect zero-retention canary + deterministic `seed=42` fingerprint audits signed with Ed25519 Solana Attestations
+- `GET /v1/canary/trap/:token` — Single-use zero-retention honeypot trap webhook
+- `GET /v1/receipts/:audit_id/og.svg` — Dynamic `1200x630` SVG OpenGraph social audit card (`$0` image infra)
+- `GET /actions.json` & `GET|POST /api/actions/topup` — Official Solana Actions v2.2 & Blinks endpoints
+- `POST /v1/credits/activate-burn` & `POST /v1/credits/x402-settle` — Replay-protected SPL Token-2022 `CREDIT` burn and `x402` USDC settlement
+
+## Claude Code / Cursor MCP Configuration (`crates/app-mcp`)
+
+Build the release binary with `cargo build --release -p app-mcp` and add it to your MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "veriroute": {
+      "command": "/ABSOLUTE/PATH/TO/veriroute-v1/target/release/app-mcp",
+      "env": {
+        "SOLANA_CLUSTER": "devnet"
+      }
+    }
+  }
+}
 ```
 
 ## License
