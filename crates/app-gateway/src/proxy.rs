@@ -8,8 +8,8 @@ use app_db::Database;
 use app_providers::select_best_route_from_db;
 use app_solana::{
     apply_verified_burn, apply_verified_x402_transfer, build_x402_challenge,
-    validate_tx_signature_shape, CreditActivationReceipt, JsonRpcSolanaVerifier,
-    SolanaRpcVerifier, SolanaSettlementConfig,
+    validate_tx_signature_shape, AuthoritySigner, CreditActivationReceipt, JsonRpcSolanaVerifier,
+    LocalKeypairSigner, SolanaRpcVerifier, SolanaSettlementConfig,
 };
 use axum::{
     body::{to_bytes, Body},
@@ -34,6 +34,7 @@ use crate::{
         apply_routing_fee_micros, compute_token_cost_micros, hash_api_key, reserve_credit,
         settle_reservation,
     },
+    verification::{canary_trap_handler, list_audits_handler, run_provider_audit_handler},
     GatewayError,
 };
 
@@ -203,6 +204,7 @@ pub struct AppState {
     brand: BrandConfig,
     solana_cfg: SolanaSettlementConfig,
     solana_verifier: Arc<dyn SolanaRpcVerifier>,
+    authority_signer: Arc<dyn AuthoritySigner>,
     db: Mutex<Database>,
     json_cache: TtlCache<String, Value>,
     upstream: Arc<dyn UpstreamTransport>,
@@ -266,10 +268,15 @@ impl AppState {
         db: Database,
         upstream: Arc<dyn UpstreamTransport>,
     ) -> Self {
+        let authority_signer = Arc::new(
+            LocalKeypairSigner::from_env_or_dev_default()
+                .unwrap_or_else(|_| LocalKeypairSigner::from_seed([0x56; 32])),
+        );
         Self {
             brand,
             solana_cfg,
             solana_verifier,
+            authority_signer,
             db: Mutex::new(db),
             json_cache: TtlCache::new(Duration::from_secs(DEFAULT_CACHE_TTL_SECS), 128),
             upstream,
@@ -282,6 +289,14 @@ impl AppState {
 
     pub fn solana_config(&self) -> &SolanaSettlementConfig {
         &self.solana_cfg
+    }
+
+    pub fn authority_signer(&self) -> &dyn AuthoritySigner {
+        self.authority_signer.as_ref()
+    }
+
+    pub fn upstream_transport(&self) -> &dyn UpstreamTransport {
+        self.upstream.as_ref()
     }
 
     pub fn db_mutex(&self) -> &Mutex<Database> {
@@ -304,6 +319,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/health", get(health_handler))
         .route("/v1/models", get(list_models_handler))
         .route("/v1/providers/leaderboard", get(leaderboard_handler))
+        .route("/v1/audits", get(list_audits_handler))
+        .route("/v1/audits/run", post(run_provider_audit_handler))
+        .route("/v1/canary/trap/:token", get(canary_trap_handler))
         .route("/v1/credits/activate-burn", post(activate_burn_handler))
         .route("/v1/credits/x402-settle", post(x402_settle_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))

@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod ledger;
 pub mod proxy;
+pub mod verification;
 
 use app_db::DbError;
 use app_providers::ProviderError;
@@ -21,6 +22,10 @@ pub use ledger::{
 pub use proxy::{
     build_router, dispatch_request, AppState, InProcessRouterUpstream, ReqwestUpstream,
     UpstreamHttpResponse, UpstreamPayload, UpstreamTransport,
+};
+pub use verification::{
+    build_canary_and_fingerprint_probe, evaluate_fingerprint_output, execute_provider_audit,
+    AuditRunOutcome, RunAuditRequest, FINGERPRINT_TRUST_PENALTY,
 };
 
 #[derive(Debug, Error)]

@@ -1,3 +1,4 @@
+pub mod attestation;
 pub mod channel;
 pub mod rpc;
 pub mod settlement;
@@ -6,6 +7,10 @@ pub mod signer;
 use app_db::DbError;
 use thiserror::Error;
 
+pub use attestation::{
+    sign_audit_attestation, verify_audit_attestation, AuditAttestationPayload,
+    SignedAuditAttestation, AUDIT_ATTESTATION_SCHEMA,
+};
 pub use channel::{verify_and_claim_channel_voucher, ChannelAccountState, SignedChannelVoucher};
 pub use rpc::{
     parse_json_parsed_burn_tx, parse_json_parsed_usdc_transfer_tx, JsonRpcSolanaVerifier,
