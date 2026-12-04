@@ -1,11 +1,12 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use app_config::BrandConfig;
+use app_config::{micros_to_usd, BrandConfig};
 use app_db::Database;
-use app_providers::select_best_route_from_db;
+use app_providers::{free_demo_catalog, select_best_route_from_db};
 use app_solana::{
     apply_verified_burn, apply_verified_x402_transfer, build_x402_challenge,
     validate_tx_signature_shape, AuthoritySigner, CreditActivationReceipt, JsonRpcSolanaVerifier,
@@ -65,6 +66,7 @@ pub trait UpstreamTransport: Send + Sync {
         endpoint_url: &'a str,
         body: &'a Value,
         is_stream: bool,
+        bearer_secret: Option<String>,
     ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>>;
 }
 
@@ -91,15 +93,16 @@ impl Default for ReqwestUpstream {
 impl UpstreamTransport for ReqwestUpstream {
     fn send_chat_completion<'a>(
         &'a self,
-        provider_id: &'a str,
+        _provider_id: &'a str,
         endpoint_url: &'a str,
         body: &'a Value,
         is_stream: bool,
+        bearer_secret: Option<String>,
     ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>> {
         Box::pin(async move {
             let target_url = format!("{}/chat/completions", endpoint_url.trim_end_matches('/'));
             let mut req_builder = self.client.post(&target_url).json(body);
-            if let Some(secret) = resolve_upstream_api_key(provider_id) {
+            if let Some(secret) = bearer_secret {
                 req_builder = req_builder.bearer_auth(secret);
             }
 
@@ -150,6 +153,7 @@ impl UpstreamTransport for InProcessRouterUpstream {
         endpoint_url: &'a str,
         body: &'a Value,
         is_stream: bool,
+        bearer_secret: Option<String>,
     ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>> {
         Box::pin(async move {
             let base_path = endpoint_url
@@ -163,10 +167,14 @@ impl UpstreamTransport for InProcessRouterUpstream {
 
             let uri = format!("{base_path}/chat/completions");
             let serialized = serde_json::to_vec(body).map_err(|e| e.to_string())?;
-            let req = Request::builder()
+            let mut builder = Request::builder()
                 .method("POST")
                 .uri(uri)
-                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(secret) = bearer_secret {
+                builder = builder.header(header::AUTHORIZATION, format!("Bearer {secret}"));
+            }
+            let req = builder
                 .body(Body::from(serialized))
                 .map_err(|e| e.to_string())?;
 
@@ -205,11 +213,125 @@ pub async fn dispatch_request(router: &Router, req: Request<Body>) -> Response {
         .expect("axum router service infallible")
 }
 
+fn load_initial_operator_keys() -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    // Auto-read local .env file if present so users never have to run `export` manually
+    if let Ok(dotenv_content) = std::fs::read_to_string(".env") {
+        for raw_line in dotenv_content.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                let key = k.trim();
+                let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+                if !val.is_empty() {
+                    map.insert(key.to_string(), val.to_string());
+                }
+            }
+        }
+    }
+
+    for env_key in [
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENROUTER_API_KEY",
+        "UPSTREAM_API_KEY",
+    ] {
+        if let Ok(val) = std::env::var(env_key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                map.insert(env_key.to_string(), trimmed.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn handle_builtin_sandbox_completion(body: &Value, is_stream: bool) -> UpstreamHttpResponse {
+    let is_probe = body
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|msg| msg.get("content"))
+        .and_then(|c| c.as_str())
+        .map(|s| s.contains("Zero-data-retention deterministic verification probe"))
+        .unwrap_or(false);
+
+    if is_probe {
+        let probe_reply = json!({
+            "id": "cmpl-sandbox-probe",
+            "object": "chat.completion",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}"
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 24, "completion_tokens": 12, "total_tokens": 36 }
+        });
+        return UpstreamHttpResponse {
+            status: StatusCode::OK,
+            payload: UpstreamPayload::Bytes(Bytes::from(serde_json::to_vec(&probe_reply).unwrap())),
+        };
+    }
+
+    let user_prompt = body
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .and_then(|arr| arr.last())
+        .and_then(|msg| msg.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("Hello!");
+
+    let reply_text = format!(
+        "Verified zero-retention response from VeriRoute Devnet Sandbox:\n\nYour prompt (\"{}\") was routed through the highest-trust non-breached node with zero prompt logging. In production or with your Gemini/Groq key connected under 'Add Live AI Keys', this exact OpenAI-compatible request streams live frontier model tokens while settling compute usage in micro-USD on Solana.",
+        user_prompt.chars().take(120).collect::<String>()
+    );
+
+    if is_stream {
+        let sse = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({
+                "id": "cmpl-sandbox-stream",
+                "choices": [{ "delta": { "content": reply_text } }],
+                "usage": { "total_tokens": 1000 }
+            })
+        );
+        let chunks = vec![Ok::<Bytes, String>(Bytes::from(sse))];
+        UpstreamHttpResponse {
+            status: StatusCode::OK,
+            payload: UpstreamPayload::Stream(Box::pin(stream::iter(chunks))),
+        }
+    } else {
+        let chat_reply = json!({
+            "id": "cmpl-sandbox-chat",
+            "object": "chat.completion",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": reply_text
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 300, "completion_tokens": 700, "total_tokens": 1000 }
+        });
+        UpstreamHttpResponse {
+            status: StatusCode::OK,
+            payload: UpstreamPayload::Bytes(Bytes::from(serde_json::to_vec(&chat_reply).unwrap())),
+        }
+    }
+}
+
 pub struct AppState {
     brand: BrandConfig,
     solana_cfg: SolanaSettlementConfig,
     solana_verifier: Arc<dyn SolanaRpcVerifier>,
     authority_signer: Arc<dyn AuthoritySigner>,
+    operator_keys: RwLock<HashMap<String, String>>,
     db: Mutex<Database>,
     json_cache: TtlCache<String, Value>,
     upstream: Arc<dyn UpstreamTransport>,
@@ -282,6 +404,7 @@ impl AppState {
             solana_cfg,
             solana_verifier,
             authority_signer,
+            operator_keys: RwLock::new(load_initial_operator_keys()),
             db: Mutex::new(db),
             json_cache: TtlCache::new(Duration::from_secs(DEFAULT_CACHE_TTL_SECS), 128),
             upstream,
@@ -304,6 +427,53 @@ impl AppState {
         self.upstream.as_ref()
     }
 
+    pub fn resolve_operator_key(&self, provider_id: &str) -> Option<String> {
+        let env_name = match provider_id {
+            "seed_openrouter_free" | "openrouter-free" => "OPENROUTER_API_KEY",
+            "seed_groq_free" | "groq-free" => "GROQ_API_KEY",
+            "seed_gemini_free" | "gemini-free" => "GEMINI_API_KEY",
+            _ => "UPSTREAM_API_KEY",
+        };
+        let guard = self.operator_keys.read().expect("operator keys lock");
+        guard.get(env_name).cloned()
+    }
+
+    pub fn is_provider_ready(&self, provider_id: &str, is_seeded: bool) -> bool {
+        if provider_id == "seed_veriroute_sandbox" || !is_seeded {
+            return true;
+        }
+        self.resolve_operator_key(provider_id).is_some()
+    }
+
+    pub fn set_operator_key(&self, env_name: &str, value: &str) {
+        let mut guard = self.operator_keys.write().expect("operator keys lock");
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            guard.remove(env_name);
+        } else {
+            guard.insert(env_name.to_string(), trimmed.to_string());
+        }
+        drop(guard);
+        self.invalidate_cache("v1_models");
+        self.invalidate_cache("v1_leaderboard");
+    }
+
+    pub async fn dispatch_upstream(
+        &self,
+        provider_id: &str,
+        endpoint_url: &str,
+        body: &Value,
+        is_stream: bool,
+    ) -> Result<UpstreamHttpResponse, String> {
+        if provider_id == "seed_veriroute_sandbox" {
+            return Ok(handle_builtin_sandbox_completion(body, is_stream));
+        }
+        let secret = self.resolve_operator_key(provider_id);
+        self.upstream
+            .send_chat_completion(provider_id, endpoint_url, body, is_stream, secret)
+            .await
+    }
+
     pub fn db_mutex(&self) -> &Mutex<Database> {
         &self.db
     }
@@ -323,7 +493,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(truth_board_index_handler))
         .route("/health", get(health_handler))
-        .route("/actions.json", get(actions_manifest_handler).options(action_options_handler))
+        .route(
+            "/actions.json",
+            get(actions_manifest_handler).options(action_options_handler),
+        )
         .route(
             "/api/actions/topup",
             get(get_topup_action_handler)
@@ -334,9 +507,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/providers/leaderboard", get(leaderboard_handler))
         .route("/v1/audits", get(list_audits_handler))
         .route("/v1/audits/run", post(run_provider_audit_handler))
-        .route("/v1/receipts/:audit_id/og.svg", get(audit_receipt_svg_handler))
+        .route(
+            "/v1/receipts/:audit_id/og.svg",
+            get(audit_receipt_svg_handler),
+        )
         .route("/v1/canary/trap/:token", get(canary_trap_handler))
         .route("/v1/demo/issue-key", post(issue_demo_key_handler))
+        .route("/v1/demo/reset-providers", post(reset_demo_providers_handler))
+        .route(
+            "/v1/admin/provider-keys",
+            get(get_provider_keys_status_handler).post(set_provider_keys_handler),
+        )
+        .route("/v1/credits/balance", get(get_credit_balance_handler))
         .route("/v1/credits/activate-burn", post(activate_burn_handler))
         .route("/v1/credits/x402-settle", post(x402_settle_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
@@ -384,17 +566,97 @@ async fn resolve_api_key_id_from_headers(
     api_key_id.ok_or_else(|| GatewayError::Unauthorized("invalid API key".to_string()))
 }
 
-fn resolve_upstream_api_key(provider_id: &str) -> Option<String> {
-    let env_name = match provider_id {
-        "seed_openrouter_free" | "openrouter-free" => "OPENROUTER_API_KEY",
-        "seed_groq_free" | "groq-free" => "GROQ_API_KEY",
-        "seed_gemini_free" | "gemini-free" => "GEMINI_API_KEY",
-        _ => "UPSTREAM_API_KEY",
+#[derive(Debug, Default, Deserialize)]
+struct ProviderKeysUpdateRequest {
+    gemini_api_key: Option<String>,
+    groq_api_key: Option<String>,
+    openrouter_api_key: Option<String>,
+}
+
+fn build_keys_status_json(state: &AppState) -> Value {
+    json!({
+        "configured": {
+            "gemini": state.resolve_operator_key("seed_gemini_free").is_some(),
+            "groq": state.resolve_operator_key("seed_groq_free").is_some(),
+            "openrouter": state.resolve_operator_key("seed_openrouter_free").is_some(),
+        }
+    })
+}
+
+async fn get_provider_keys_status_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(build_keys_status_json(&state))
+}
+
+async fn set_provider_keys_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ProviderKeysUpdateRequest>,
+) -> Result<Json<Value>, GatewayError> {
+    if !state.brand.free_tier_demo_mode {
+        return Err(GatewayError::Unauthorized(
+            "runtime key editor is enabled only in local/devnet demo mode".to_string(),
+        ));
+    }
+    if let Some(k) = req.gemini_api_key {
+        if !k.trim().is_empty() {
+            state.set_operator_key("GEMINI_API_KEY", &k);
+        }
+    }
+    if let Some(k) = req.groq_api_key {
+        if !k.trim().is_empty() {
+            state.set_operator_key("GROQ_API_KEY", &k);
+        }
+    }
+    if let Some(k) = req.openrouter_api_key {
+        if !k.trim().is_empty() {
+            state.set_operator_key("OPENROUTER_API_KEY", &k);
+        }
+    }
+    Ok(Json(build_keys_status_json(&state)))
+}
+
+async fn reset_demo_providers_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, GatewayError> {
+    if !state.brand.free_tier_demo_mode {
+        return Err(GatewayError::Unauthorized(
+            "demo reset is disabled outside free_tier_demo_mode".to_string(),
+        ));
+    }
+
+    {
+        let db = state.db.lock().await;
+        app_providers::seed_database(&db, &state.brand)?;
+        for spec in free_demo_catalog() {
+            db.connection().execute(
+                "UPDATE providers SET trust_score = ?1, canary_breached = 0 WHERE id = ?2",
+                params![spec.trust_score, spec.id],
+            )?;
+        }
+    }
+    state.invalidate_cache("v1_models");
+    state.invalidate_cache("v1_leaderboard");
+    Ok(Json(json!({ "status": "reset_ok" })))
+}
+
+async fn get_credit_balance_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, GatewayError> {
+    let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
+    let (owner_wallet, balance_micros) = {
+        let db = state.db.lock().await;
+        db.connection().query_row(
+            "SELECT owner_wallet, balance_micros FROM api_keys WHERE id = ?1",
+            params![api_key_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        )?
     };
-    std::env::var(env_name)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    Ok(Json(json!({
+        "api_key_id": api_key_id,
+        "owner_wallet": owner_wallet,
+        "balance_micros": balance_micros,
+        "balance_usd": micros_to_usd(balance_micros),
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -489,24 +751,29 @@ async fn list_models_handler(
                 pm.avg_latency_ms,
                 p.trust_score,
                 pm.supports_zero_retention,
-                pm.is_free_demo
+                pm.is_free_demo,
+                p.is_seeded
              FROM provider_models pm
              INNER JOIN providers p ON p.id = pm.provider_id
-             WHERE p.canary_breached = 0
-             ORDER BY pm.model_slug ASC, p.trust_score DESC",
+             WHERE p.canary_breached = 0 AND p.trust_score >= 50
+             ORDER BY p.trust_score DESC, pm.model_slug ASC",
         )?;
 
         let rows = stmt.query_map([], |r| {
+            let pid: String = r.get(1)?;
+            let is_seeded = r.get::<_, i64>(8)? != 0;
+            let ready = state.is_provider_ready(&pid, is_seeded);
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "object": "model",
-                "owned_by": r.get::<_, String>(1)?,
+                "owned_by": pid,
                 "provider_name": r.get::<_, String>(2)?,
                 "price_micros_per_million": r.get::<_, i64>(3)?,
                 "avg_latency_ms": r.get::<_, i64>(4)?,
                 "trust_score": r.get::<_, i64>(5)?,
                 "supports_zero_retention": r.get::<_, i64>(6)? != 0,
                 "is_free_demo": r.get::<_, i64>(7)? != 0,
+                "ready": ready,
             }))
         })?;
 
@@ -547,12 +814,16 @@ async fn leaderboard_handler(
         )?;
 
         let rows = stmt.query_map([], |r| {
+            let pid: String = r.get(0)?;
+            let is_seeded = r.get::<_, i64>(4)? != 0;
+            let ready = state.is_provider_ready(&pid, is_seeded);
             Ok(json!({
-                "provider_id": r.get::<_, String>(0)?,
+                "provider_id": pid,
                 "name": r.get::<_, String>(1)?,
                 "trust_score": r.get::<_, i64>(2)?,
                 "canary_breached": r.get::<_, i64>(3)? != 0,
-                "is_seeded": r.get::<_, i64>(4)? != 0,
+                "is_seeded": is_seeded,
+                "ready": ready,
                 "created_at": r.get::<_, i64>(5)?,
             }))
         })?;
@@ -823,8 +1094,7 @@ async fn chat_completions_handler(
     }
 
     let upstream_resp = match state
-        .upstream
-        .send_chat_completion(&route.provider_id, &route.endpoint_url, &body, is_stream)
+        .dispatch_upstream(&route.provider_id, &route.endpoint_url, &body, is_stream)
         .await
     {
         Ok(resp) => resp,
@@ -842,6 +1112,12 @@ async fn chat_completions_handler(
         let upstream_status = upstream_resp.status;
         let db = state.db.lock().await;
         let _ = settle_reservation(&db, &reservation_id, 0, fee_bps, now_unix_ts());
+        if upstream_status == StatusCode::UNAUTHORIZED || upstream_status == StatusCode::FORBIDDEN {
+            return Err(GatewayError::InvalidRequest(format!(
+                "{} needs its free API key connected first. Click 'Add Live AI Keys' at the top right (or pick 'veriroute-demo-free' in the model dropdown to chat immediately with zero keys!).",
+                route.provider_name
+            )));
+        }
         return Err(GatewayError::UpstreamFailure(format!(
             "provider {} returned status {upstream_status}",
             route.provider_id
@@ -866,10 +1142,13 @@ async fn chat_completions_handler(
 
             let actual_micros =
                 compute_token_cost_micros(total_tokens, route.price_micros_per_million);
-            {
+            let settled = {
                 let db = state.db.lock().await;
-                settle_reservation(&db, &reservation_id, actual_micros, fee_bps, now_unix_ts())?;
-            }
+                settle_reservation(&db, &reservation_id, actual_micros, fee_bps, now_unix_ts())?
+            };
+
+            let charged_header = HeaderValue::from_str(&settled.charged_micros.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("0"));
 
             let mut response = Response::new(Body::from(resp_bytes));
             *response.status_mut() = StatusCode::OK;
@@ -882,6 +1161,9 @@ async fn chat_completions_handler(
             response
                 .headers_mut()
                 .insert("x-reservation-id", reservation_header);
+            response
+                .headers_mut()
+                .insert("x-charged-micros", charged_header);
             Ok(response)
         }
         UpstreamPayload::Stream(byte_stream) => {

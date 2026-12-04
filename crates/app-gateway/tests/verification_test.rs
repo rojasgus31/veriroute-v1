@@ -240,3 +240,104 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
     assert_eq!(spoof_json["fingerprint_passed"], false);
     assert_eq!(spoof_json["updated_trust_score"], 40);
 }
+
+#[tokio::test]
+async fn sandbox_node_works_zero_keys_and_unauthenticated_external_probe_preserves_trust() {
+    let mock_upstream = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async move { (StatusCode::UNAUTHORIZED, "missing upstream api key") }),
+    );
+
+    let db = Database::open_in_memory().unwrap();
+    let brand = get_brand_config_from_map(&HashMap::new());
+    app_providers::seed_database(&db, &brand).unwrap();
+
+    let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
+    let router = build_router(state.clone());
+
+    // 1) Built-in zero-key sandbox provider passes live canary + fingerprint probe out of the box!
+    let sandbox_probe = dispatch_request(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/audits/run")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "provider_id": "seed_veriroute_sandbox",
+                    "model_slug": "veriroute-demo-free"
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(sandbox_probe.status(), StatusCode::OK);
+    let sandbox_json: serde_json::Value = serde_json::from_slice(
+        &to_bytes(sandbox_probe.into_body(), 1024 * 1024).await.unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sandbox_json["fingerprint_passed"], true);
+
+    // 2) Probing an external provider that returns 401 (no key configured yet) returns 400 with friendly hint AND does NOT penalize trust_score!
+    let unauth_probe = dispatch_request(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/audits/run")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "provider_id": "seed_gemini_free",
+                    "model_slug": "gemini-2.5-flash"
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(unauth_probe.status(), StatusCode::BAD_REQUEST);
+
+    let lb_res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("GET")
+            .uri("/v1/providers/leaderboard")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let lb_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(lb_res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    let gemini_entry = lb_json["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["provider_id"] == "seed_gemini_free")
+        .unwrap();
+    assert_eq!(
+        gemini_entry["trust_score"], 98,
+        "missing operator key must never slash a provider's trust score"
+    );
+
+    // 3) Operator can paste their Gemini API key directly via UI endpoint /v1/admin/provider-keys
+    let set_key = dispatch_request(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/admin/provider-keys")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "gemini_api_key": "AIzaSyTestKey123456"
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(set_key.status(), StatusCode::OK);
+    let key_status: serde_json::Value =
+        serde_json::from_slice(&to_bytes(set_key.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(key_status["configured"]["gemini"], true);
+}

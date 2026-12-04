@@ -4,7 +4,8 @@ use std::sync::Arc;
 use app_config::get_brand_config;
 use app_db::Database;
 use app_gateway::{build_router, AppState};
-use app_providers::seed_database;
+use app_providers::{free_demo_catalog, seed_database};
+use rusqlite::params;
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -13,6 +14,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "veriroute.db".to_string());
     let db = Database::open(&db_path)?;
     seed_database(&db, &brand)?;
+
+    if brand.free_tier_demo_mode {
+        for spec in free_demo_catalog() {
+            let _ = db.connection().execute(
+                "UPDATE providers
+                 SET trust_score = ?1, name = ?2
+                 WHERE id = ?3 AND is_seeded = 1 AND canary_breached = 0 AND trust_score < ?1",
+                params![spec.trust_score, spec.name, spec.id],
+            );
+        }
+    }
 
     let port: u16 = std::env::var("GATEWAY_PORT")
         .ok()
