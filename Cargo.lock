@@ -42,6 +42,7 @@ dependencies = [
  "app-providers",
  "app-solana",
  "axum",
+ "base64 0.22.1",
  "bs58",
  "bytes",
  "futures-util",

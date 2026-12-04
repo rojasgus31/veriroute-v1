@@ -29,6 +29,11 @@ use tower_service::Service;
 use uuid::Uuid;
 
 use crate::{
+    blinks_and_ui::{
+        action_options_handler, actions_manifest_handler, audit_receipt_svg_handler,
+        get_topup_action_handler, issue_demo_key_handler, post_topup_action_handler,
+        truth_board_index_handler,
+    },
     cache::{TtlCache, DEFAULT_CACHE_TTL_SECS},
     ledger::{
         apply_routing_fee_micros, compute_token_cost_micros, hash_api_key, reserve_credit,
@@ -316,12 +321,22 @@ impl AppState {
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
+        .route("/", get(truth_board_index_handler))
         .route("/health", get(health_handler))
+        .route("/actions.json", get(actions_manifest_handler).options(action_options_handler))
+        .route(
+            "/api/actions/topup",
+            get(get_topup_action_handler)
+                .post(post_topup_action_handler)
+                .options(action_options_handler),
+        )
         .route("/v1/models", get(list_models_handler))
         .route("/v1/providers/leaderboard", get(leaderboard_handler))
         .route("/v1/audits", get(list_audits_handler))
         .route("/v1/audits/run", post(run_provider_audit_handler))
+        .route("/v1/receipts/:audit_id/og.svg", get(audit_receipt_svg_handler))
         .route("/v1/canary/trap/:token", get(canary_trap_handler))
+        .route("/v1/demo/issue-key", post(issue_demo_key_handler))
         .route("/v1/credits/activate-burn", post(activate_burn_handler))
         .route("/v1/credits/x402-settle", post(x402_settle_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
