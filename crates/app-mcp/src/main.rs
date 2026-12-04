@@ -1,30 +1,22 @@
-use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
-#[derive(Serialize, Deserialize, Debug)]
-pub struct McpTool {
-    pub name: String,
-    pub description: String,
-}
-
-pub fn get_registered_tools() -> Vec<McpTool> {
-    vec![
-        McpTool {
-            name: "verified_inference".to_string(),
-            description: "Run verifiable AI inference through VeriRoute routing and credit settlement".to_string(),
-        },
-        McpTool {
-            name: "check_provider_truth".to_string(),
-            description: "Check provider trust score, canary breach status, and Solana attestations".to_string(),
-        },
-        McpTool {
-            name: "check_credit_balance".to_string(),
-            description: "Check current $CREDIT balance and TGE points for an API key".to_string(),
-        },
-    ]
-}
+use app_config::get_brand_config;
+use app_db::Database;
+use app_gateway::AppState;
+use app_mcp::McpServer;
+use app_providers::seed_database;
 
 #[tokio::main]
-async fn main() {
-    let tools = get_registered_tools();
-    println!("{}", serde_json::to_string(&tools).unwrap());
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let brand = get_brand_config();
+    let db = match std::env::var("DATABASE_PATH") {
+        Ok(p) if !p.trim().is_empty() => Database::open(p.trim())?,
+        _ => Database::open_in_memory()?,
+    };
+    seed_database(&db, &brand)?;
+
+    let state = Arc::new(AppState::new(brand, db));
+    let server = McpServer::new_with_demo_session(state).await?;
+    server.serve_stdio().await?;
+    Ok(())
 }

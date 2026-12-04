@@ -1,13 +1,23 @@
 [package]
 name = "app-solana"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
-thiserror = "1.0"
-rusqlite = { version = "0.31" }
-anyhow = "1.0"
-ed25519-dalek = "1.0"
-rand = "0.7"
-sha2 = "0.10"
+app-config = { path = "../app-config" }
+app-db = { path = "../app-db" }
+base64.workspace = true
+bs58.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

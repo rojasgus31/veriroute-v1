@@ -1,53 +1,33 @@
-use axum::{routing::{get, post}, Router};
+use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::sync::Mutex;
 
-pub mod cache;
-pub mod ledger;
-pub mod proxy;
-pub mod verifier {
-    pub mod canary;
-    pub mod fingerprint;
-}
-pub mod routes {
-    pub mod credits;
-    pub mod canary_trap;
-}
-
-pub struct AppState {
-    pub db: Mutex<rusqlite::Connection>,
-}
+use app_config::get_brand_config;
+use app_db::Database;
+use app_gateway::{build_router, AppState};
+use app_providers::seed_database;
+use tokio::net::TcpListener;
 
 #[tokio::main]
-async fn main() {
-    let conn = match app_db::establish_connection("local.db") {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Failed to establish db connection: {}", e);
-            std::process::exit(1);
-        }
-    };
-    
-    let state = Arc::new(AppState {
-        db: Mutex::new(conn),
-    });
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let brand = get_brand_config();
+    let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "veriroute.db".to_string());
+    let db = Database::open(&db_path)?;
+    seed_database(&db, &brand)?;
 
-    let app = Router::new()
-        .route("/v1/chat/completions", post(proxy::chat_completions_handler))
-        .route("/v1/credits/activate", post(routes::credits::activate_handler))
-        .route("/canary/:token", get(routes::canary_trap::canary_hit_handler))
-        .with_state(state);
+    let port: u16 = std::env::var("GATEWAY_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8080);
 
-    let listener = match tokio::net::TcpListener::bind("127.0.0.1:3000").await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("Failed to bind port 3000: {}", e);
-            std::process::exit(1);
-        }
-    };
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let app_name = brand.app_name.clone();
+    let cluster = brand.solana_cluster.as_str();
 
-    println!("VeriRoute Gateway running on http://127.0.0.1:3000");
-    if let Err(e) = axum::serve(listener, app).await {
-        eprintln!("Server error: {}", e);
-    }
+    let state = Arc::new(AppState::new(brand, db));
+    let router = build_router(state);
+
+    let listener = TcpListener::bind(addr).await?;
+    println!("{app_name} gateway listening on {addr} (cluster: {cluster})");
+    axum::serve(listener, router).await?;
+    Ok(())
 }

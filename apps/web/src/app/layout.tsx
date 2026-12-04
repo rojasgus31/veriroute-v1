@@ -1,4 +1,13 @@
-import './globals.css';
+import type { Metadata } from "next";
+import "./globals.css";
+
+const brandName = process.env.NEXT_PUBLIC_BRAND_NAME || "VeriRoute";
+
+export const metadata: Metadata = {
+  title: `${brandName} — Shadow API Truth Board`,
+  description:
+    "Open Verifiable AI Inference Marketplace on Solana: Zero-retention canary traps, deterministic model fingerprinting, and x402 / SPL Token-2022 compute settlement.",
+};
 
 export default function RootLayout({
   children,
@@ -6,10 +15,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark" style={{ background: '#090d16', color: '#ffffff', colorScheme: 'dark' }}>
-      <body style={{ background: '#090d16', color: '#ffffff', margin: 0, padding: 0, minHeight: '100vh' }}>
-        {children}
-      </body>
+    <html lang="en" className="dark">
+      <body>{children}</body>
     </html>
   );
 }

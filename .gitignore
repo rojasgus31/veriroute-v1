@@ -1,6 +1,12 @@
-/target/
-/local.db*
-/node_modules/
-/.next/
-/.superpowers/
+/target
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
 .DS_Store
+node_modules/
+.next/
+out/

@@ -1,31 +1,36 @@
-pub mod ssrf_guard;
-pub mod seed_catalog;
 pub mod registry;
+pub mod seed_catalog;
+pub mod ssrf_guard;
 
-use rusqlite::{Connection, Result};
-use seed_catalog::{FREE_DEMO_PROVIDERS, MAINNET_PAID_PROVIDERS};
+use app_db::DbError;
+use thiserror::Error;
 
-pub fn seed_providers_catalog(conn: &Connection) -> Result<()> {
-    let all_providers = [FREE_DEMO_PROVIDERS, MAINNET_PAID_PROVIDERS];
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+pub use registry::{
+    register_external_provider, select_best_route, select_best_route_from_db, ModelListingInput,
+    RegisterProviderInput, RouteCandidate, INITIAL_EXTERNAL_TRUST_SCORE, MIN_ROUTABLE_TRUST_SCORE,
+};
+pub use seed_catalog::{
+    free_demo_catalog, mainnet_paid_catalog, seed_database, SeedModelSpec, SeedProviderSpec,
+};
+pub use ssrf_guard::{validate_provider_endpoint, EndpointPolicy, ValidatedEndpoint};
 
-    for group in &all_providers {
-        for p in *group {
-            conn.execute(
-                "INSERT OR IGNORE INTO providers (id, name, endpoint_url, trust_score, canary_breached, created_at) VALUES (?1, ?2, ?3, 1.0, 0, ?4)",
-                (p.id, p.name, p.endpoint_url, now),
-            )?;
+#[derive(Debug, Error)]
+pub enum ProviderError {
+    #[error("SSRF guard blocked endpoint: {0}")]
+    SsrfBlocked(String),
 
-            for (slug, cost) in p.models {
-                conn.execute(
-                    "INSERT OR IGNORE INTO provider_models (provider_id, model_slug, cost_per_million_micros) VALUES (?1, ?2, ?3)",
-                    (p.id, slug, cost),
-                )?;
-            }
-        }
-    }
-    Ok(())
+    #[error("invalid endpoint URL: {0}")]
+    InvalidEndpoint(String),
+
+    #[error("provider validation error: {0}")]
+    Validation(String),
+
+    #[error("no eligible inference route: {0}")]
+    NoEligibleRoute(String),
+
+    #[error("database error: {0}")]
+    Db(#[from] DbError),
+
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
 }
