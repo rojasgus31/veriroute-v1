@@ -18,6 +18,10 @@ const nextConfig: NextConfig = {
         source: "/actions.json",
         destination: `${gatewayUrl}/actions.json`,
       },
+      {
+        source: "/assets/:path*",
+        destination: `${gatewayUrl}/assets/:path*`,
+      },
     ];
   },
 };

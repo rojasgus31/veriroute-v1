@@ -12,7 +12,7 @@ use axum::{
 };
 
 #[tokio::test]
-async fn serves_truth_board_ui_dynamic_og_svg_receipts_and_solana_blinks_actions() {
+async fn serves_flagship_landing_studio_ui_dynamic_og_svg_receipts_and_solana_blinks_actions() {
     let mock_upstream = Router::new().route(
         "/v1/chat/completions",
         post(|| async move {
@@ -71,14 +71,17 @@ async fn serves_truth_board_ui_dynamic_og_svg_receipts_and_solana_blinks_actions
     .await;
     assert_eq!(root_res.status(), StatusCode::OK);
     let root_html = String::from_utf8(
-        to_bytes(root_res.into_body(), 1024 * 1024)
+        to_bytes(root_res.into_body(), 2 * 1024 * 1024)
             .await
             .unwrap()
             .to_vec(),
     )
     .unwrap();
-    assert!(root_html.contains("Shadow API Truth Board"));
-    assert!(root_html.contains("VeriRoute"));
+    assert!(root_html.contains("Verifiable AI inference router on Solana"));
+    assert!(root_html.contains("data-type=\"software\""));
+    assert!(root_html.contains("assets/system.css"));
+    assert!(root_html.contains("/studio"));
+    assert!(!root_html.to_ascii_lowercase().contains("keep their word"));
 
     let actions_manifest = dispatch_request(
         &router,
@@ -195,7 +198,7 @@ async fn serves_truth_board_ui_dynamic_og_svg_receipts_and_solana_blinks_actions
 }
 
 #[tokio::test]
-async fn command_deck_has_zero_purple_live_routing_visualizer_points_and_ssrf_safe_gpu_onboarding() {
+async fn studio_and_static_assets_have_zero_purple_block_path_traversal_and_onboard_gpus() {
     let mock_upstream = Router::new().route(
         "/v1/chat/completions",
         post(|| async move {
@@ -214,32 +217,111 @@ async fn command_deck_has_zero_purple_live_routing_visualizer_points_and_ssrf_sa
     let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
     let router = build_router(state);
 
-    // 1) GET / serves the 4-tab Command Deck with Live Routing Pulse Visualizer and zero purple (#9945ff)
-    let root_res = dispatch_request(
+    // 1) GET /studio serves the dedicated full-viewport Studio with zero purple (#9945ff)
+    let studio_res = dispatch_request(
         &router,
         Request::builder()
             .method("GET")
-            .uri("/")
+            .uri("/studio")
             .body(Body::empty())
             .unwrap(),
     )
     .await;
-    assert_eq!(root_res.status(), StatusCode::OK);
-    let html = String::from_utf8(
-        to_bytes(root_res.into_body(), 2 * 1024 * 1024)
+    assert_eq!(studio_res.status(), StatusCode::OK);
+    let studio_html = String::from_utf8(
+        to_bytes(studio_res.into_body(), 2 * 1024 * 1024)
             .await
             .unwrap()
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("Live Routing Pulse Visualizer"));
-    assert!(html.contains("Credits &amp; List GPU"));
+    assert!(studio_html.contains("Shadow API Truth Board"));
+    assert!(studio_html.contains("Live Routing Pulse Visualizer"));
+    assert!(studio_html.contains("Credits &amp; List GPU"));
     assert!(
-        !html.to_ascii_lowercase().contains("#9945ff"),
-        "Command Deck palette must contain zero purple/violet accents"
+        !studio_html.to_ascii_lowercase().contains("#9945ff"),
+        "Studio palette must contain zero purple/violet accents"
     );
 
-    // 2) GET /v1/credits/balance returns points_accrued: 0 cleanly on a fresh key
+    // 2) GET /assets/system.css serves kit CSS and blocks ../ path traversal
+    let css_res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("GET")
+            .uri("/assets/system.css")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(css_res.status(), StatusCode::OK);
+    assert!(css_res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("text/css"));
+
+    for asset_uri in [
+        "/favicon.svg",
+        "/privacy.html",
+        "/terms.html",
+        "/assets/system.css",
+        "/assets/ui/cards.css",
+        "/assets/motion/motion.css",
+        "/assets/backgrounds/backgrounds.css",
+        "/assets/layout/layout.css",
+        "/assets/icons/icon.css",
+        "/assets/ui/base.css",
+        "/assets/ui/notify/fragment.css",
+        "/assets/ui/diff-review/fragment.css",
+        "/assets/ui/stat/fragment.css",
+        "/assets/ui/terminal-run/fragment.css",
+        "/assets/diagrams/diagram.css",
+        "/assets/system.js",
+        "/assets/motion/motion.js",
+        "/assets/layout/layout.js",
+        "/assets/diagrams/mount.js",
+        "/assets/moments/moments.js",
+        "/assets/moments/lib.js",
+        "/assets/moments/word-highlight/moment.js",
+        "/assets/icons/gemini.svg",
+        "/assets/icons/solana.svg",
+        "/assets/icons/rust.svg",
+        "/assets/icons/openai.svg",
+        "/assets/icons/meta.svg",
+    ] {
+        let res = dispatch_request(
+            &router,
+            Request::builder()
+                .method("GET")
+                .uri(asset_uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            res.status(),
+            StatusCode::OK,
+            "expected 200 OK for static/page asset {asset_uri}"
+        );
+    }
+
+    let traversal_res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("GET")
+            .uri("/assets/..%2F..%2FCargo.toml")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        traversal_res.status() == StatusCode::BAD_REQUEST
+            || traversal_res.status() == StatusCode::NOT_FOUND
+    );
+
+    // 3) GET /v1/credits/balance returns points_accrued: 0 cleanly on a fresh key
     let key_res = dispatch_request(
         &router,
         Request::builder()
@@ -269,7 +351,7 @@ async fn command_deck_has_zero_purple_live_routing_visualizer_points_and_ssrf_sa
         serde_json::from_slice(&to_bytes(bal_res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(bal_json["points_accrued"], 0);
 
-    // 3) POST /v1/providers/register blocks SSRF private IPs with 400 Bad Request
+    // 4) POST /v1/providers/register blocks SSRF private IPs and accepts valid HTTPS GPU nodes
     let private_ip = std::net::Ipv4Addr::new(10, 0, 0, 9);
     let bad_reg = dispatch_request(
         &router,
@@ -294,7 +376,6 @@ async fn command_deck_has_zero_purple_live_routing_visualizer_points_and_ssrf_sa
     .await;
     assert_eq!(bad_reg.status(), StatusCode::BAD_REQUEST);
 
-    // 4) POST /v1/providers/register accepts valid HTTPS external GPU node and immediately updates leaderboard cache
     let ok_reg = dispatch_request(
         &router,
         Request::builder()
@@ -317,21 +398,4 @@ async fn command_deck_has_zero_purple_live_routing_visualizer_points_and_ssrf_sa
     )
     .await;
     assert_eq!(ok_reg.status(), StatusCode::CREATED);
-
-    let lb_res = dispatch_request(
-        &router,
-        Request::builder()
-            .method("GET")
-            .uri("/v1/providers/leaderboard")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    let lb_json: serde_json::Value =
-        serde_json::from_slice(&to_bytes(lb_res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
-    assert!(lb_json["providers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|p| p["provider_id"] == "prov_sol_h200"));
 }

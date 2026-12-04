@@ -1,7 +1,9 @@
 pub mod blinks_and_ui;
 pub mod cache;
+pub mod landing_ui;
 pub mod ledger;
 pub mod proxy;
+pub mod studio_ui;
 pub mod verification;
 
 use app_db::DbError;

@@ -35,8 +35,9 @@ use uuid::Uuid;
 use crate::{
     blinks_and_ui::{
         action_options_handler, actions_manifest_handler, audit_receipt_svg_handler,
-        get_topup_action_handler, issue_demo_key_handler, post_topup_action_handler,
-        truth_board_index_handler,
+        favicon_svg_handler, flagship_landing_handler, get_topup_action_handler,
+        issue_demo_key_handler, post_topup_action_handler, privacy_page_handler,
+        static_asset_handler, studio_workspace_handler, terms_page_handler,
     },
     cache::{TtlCache, DEFAULT_CACHE_TTL_SECS},
     ledger::{
@@ -494,7 +495,12 @@ impl AppState {
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/", get(truth_board_index_handler))
+        .route("/", get(flagship_landing_handler))
+        .route("/studio", get(studio_workspace_handler))
+        .route("/favicon.svg", get(favicon_svg_handler))
+        .route("/privacy.html", get(privacy_page_handler))
+        .route("/terms.html", get(terms_page_handler))
+        .route("/assets/*asset_path", get(static_asset_handler))
         .route("/health", get(health_handler))
         .route(
             "/actions.json",

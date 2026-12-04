@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <defs>
+    <linearGradient id="solGrad" x1="2" y1="20" x2="22" y2="4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00E599"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <path d="M4.6 16.8c.2-.2.5-.3.8-.3h15.1c.5 0 .7.6.4 1l-2.6 2.7c-.2.2-.5.3-.8.3H2.4c-.5 0-.7-.6-.4-1l2.6-2.7Z" fill="url(#solGrad)"/>
+  <path d="M4.6 3.8c.2-.2.5-.3.8-.3h15.1c.5 0 .7.6.4 1l-2.6 2.7c-.2.2-.5.3-.8.3H2.4c-.5 0-.7-.6-.4-1l2.6-2.7Z" fill="url(#solGrad)"/>
+  <path d="M19.4 10.2c-.2-.2-.5-.3-.8-.3H3.5c-.5 0-.7.6-.4 1l2.6 2.7c.2.2.5.3.8.3h15.1c.5 0 .7-.6.4-1l-2.6-2.7Z" fill="url(#solGrad)"/>
+</svg>
