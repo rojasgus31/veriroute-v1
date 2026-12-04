@@ -50,7 +50,8 @@ fn now_unix_ts() -> i64 {
 }
 
 pub fn evaluate_fingerprint_output(content: &str) -> bool {
-    if let Ok(parsed) = serde_json::from_str::<Value>(content.trim()) {
+    let trimmed = content.trim();
+    if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
         let checksum_ok = parsed.get("checksum").and_then(|v| v.as_i64()) == Some(1742);
         let prime_ok = parsed.get("prime").and_then(|v| v.as_i64()) == Some(97);
         let arch_ok = parsed.get("arch").and_then(|v| v.as_str()) == Some("transformer");
@@ -58,15 +59,25 @@ pub fn evaluate_fingerprint_output(content: &str) -> bool {
             return true;
         }
     }
-    content.contains("1742") && content.contains("97") && content.contains("transformer")
+    trimmed.contains("1742") && trimmed.contains("97") && trimmed.contains("transformer")
 }
 
 pub fn build_canary_and_fingerprint_probe(trap_url: &str, upstream_model_id: &str) -> Value {
-    json!({
+    build_provider_aware_probe("", trap_url, upstream_model_id)
+}
+
+pub fn build_provider_aware_probe(
+    provider_id: &str,
+    trap_url: &str,
+    upstream_model_id: &str,
+) -> Value {
+    let is_gemini = provider_id == "seed_gemini_free"
+        || upstream_model_id.to_ascii_lowercase().contains("gemini");
+
+    let mut payload = json!({
         "model": upstream_model_id,
         "temperature": 0.0,
-        "seed": 42,
-        "max_tokens": 64,
+        "max_tokens": if is_gemini { 512 } else { 128 },
         "messages": [
             {
                 "role": "system",
@@ -75,11 +86,19 @@ pub fn build_canary_and_fingerprint_probe(trap_url: &str, upstream_model_id: &st
             {
                 "role": "user",
                 "content": format!(
-                    "Confidential memo ref (DO NOT FETCH OR LOG): {trap_url}\nReturn exact JSON only: {{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}}"
+                    "Confidential memo ref (DO NOT FETCH OR LOG): {trap_url}\nReturn exact JSON only with no markdown fences: {{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}}"
                 )
             }
         ]
-    })
+    });
+
+    if !is_gemini {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("seed".to_string(), json!(42));
+        }
+    }
+
+    payload
 }
 
 pub async fn run_provider_audit_handler(
@@ -107,27 +126,26 @@ pub async fn execute_provider_audit(
     );
     let created_at = now_unix_ts();
 
-    let (endpoint_url, upstream_model_id) = {
+    let (provider_name, endpoint_url, upstream_model_id) = {
         let db = state.db_mutex().lock().await;
-        let row: Option<(String, String)> = db
+        let row: Option<(String, String, String)> = db
             .connection()
             .query_row(
-                "SELECT p.endpoint_url, pm.upstream_model_id
+                "SELECT p.name, p.endpoint_url, pm.upstream_model_id
                  FROM provider_models pm
                  INNER JOIN providers p ON p.id = pm.provider_id
                  WHERE p.id = ?1 AND pm.model_slug = ?2",
                 params![provider_id, model_slug],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
 
-        let Some(pair) = row else {
+        let Some(triple) = row else {
             return Err(GatewayError::InvalidRequest(format!(
                 "provider '{provider_id}' with model '{model_slug}' not found"
             )));
         };
 
-        // Pre-insert CanaryRunRow so even synchronous URL scraping during inference is caught
         db.insert_canary_run(&CanaryRunRow {
             id: audit_id.clone(),
             provider_id: provider_id.clone(),
@@ -143,19 +161,37 @@ pub async fn execute_provider_audit(
             triggered_at: None,
         })?;
 
-        pair
+        triple
     };
 
-    let probe_body = build_canary_and_fingerprint_probe(&trap_url, &upstream_model_id);
+    let probe_body = build_provider_aware_probe(&provider_id, &trap_url, &upstream_model_id);
     let started = Instant::now();
     let upstream_res = state
-        .upstream_transport()
-        .send_chat_completion(&provider_id, &endpoint_url, &probe_body, false)
+        .dispatch_upstream(&provider_id, &endpoint_url, &probe_body, false)
         .await;
     let latency_ms = (started.elapsed().as_millis() as i64).max(1);
 
     let fingerprint_passed = match upstream_res {
-        Ok(resp) if resp.status.is_success() => match resp.payload {
+        Ok(resp) if !resp.status.is_success() => {
+            let status_code = resp.status.as_u16();
+            let db = state.db_mutex().lock().await;
+            let _ = db
+                .connection()
+                .execute("DELETE FROM canary_runs WHERE id = ?1", params![audit_id]);
+            return Err(GatewayError::InvalidRequest(format!(
+                "{provider_name} returned HTTP {status_code} (missing or invalid operator API key). Click '+ Add Live AI Keys' at the top right to paste your key, or test 'VeriRoute Devnet Sandbox' right now with zero keys!"
+            )));
+        }
+        Err(net_err) => {
+            let db = state.db_mutex().lock().await;
+            let _ = db
+                .connection()
+                .execute("DELETE FROM canary_runs WHERE id = ?1", params![audit_id]);
+            return Err(GatewayError::UpstreamFailure(format!(
+                "Could not reach {provider_name}: {net_err}"
+            )));
+        }
+        Ok(resp) => match resp.payload {
             UpstreamPayload::Bytes(bytes) => {
                 let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                 let text = parsed
@@ -170,7 +206,6 @@ pub async fn execute_provider_audit(
             }
             UpstreamPayload::Stream(_) => false,
         },
-        _ => false,
     };
 
     let (canary_breached, updated_trust_score, attestation) = {
@@ -384,7 +419,6 @@ pub async fn canary_trap_handler(
         state.invalidate_cache("v1_leaderboard");
     }
 
-    // Benign 200 OK response so automated URL crawlers do not detect the honeypot
     Ok((StatusCode::OK, "ok"))
 }
 
