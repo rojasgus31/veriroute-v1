@@ -518,17 +518,17 @@ pub async fn studio_workspace_handler(State(state): State<Arc<AppState>>) -> Htm
         <select id="modelSelect" style="display:none;"></select>
 
         <div id="chatLog" class="chat-stream">
-          <div class="msg-ai">Pick any Ready model above and send a prompt. Select <b>veriroute-demo-paid</b> to watch real-time micro-USD settlement and TGE points accrue, or click <b>+ Live AI Keys</b> on the left rail to paste your free <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">Google AI Studio key</a> for live Gemini 2.5 Flash responses.</div>
+          <div class="msg-ai">Pick any Ready model above and send a prompt. Select <b>solroute-demo-paid</b> to watch real-time micro-USD settlement and TGE points accrue, or click <b>+ Live AI Keys</b> on the left rail to paste your free <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">Google AI Studio key</a> for live Gemini 2.5 Flash responses.</div>
         </div>
 
         <div class="starter-row">
-          <button class="starter-pill" onclick="fillPrompt('Explain in 2 crisp sentences how VeriRoute catches AI providers that secretly log user prompts.')">How canary traps catch scrapers</button>
+          <button class="starter-pill" onclick="fillPrompt('Explain in 2 crisp sentences how SolRoute catches AI providers that secretly log user prompts.')">How canary traps catch scrapers</button>
           <button class="starter-pill" onclick="fillPrompt('Why do Token-2022 compute credits and x402 micropayments beat monthly AI subscriptions?')">Token-2022 + x402 settlement</button>
           <button class="starter-pill" onclick="fillPrompt('How does seed=42 fingerprinting expose silent model quantization downgrades?')">Deterministic weight probes</button>
         </div>
 
         <div class="composer">
-          <input id="promptInput" placeholder="Message highest-trust verified provider..." value="Explain in 2 crisp sentences how VeriRoute catches AI providers that secretly log user prompts." onkeydown="if(event.key==='Enter') sendVerifiedChat()"/>
+          <input id="promptInput" placeholder="Message highest-trust verified provider..." value="Explain in 2 crisp sentences how SolRoute catches AI providers that secretly log user prompts." onkeydown="if(event.key==='Enter') sendVerifiedChat()"/>
           <button class="btn btn-primary" id="sendBtn" onclick="sendVerifiedChat()">Send</button>
         </div>
 
@@ -853,7 +853,7 @@ pub async fn studio_workspace_handler(State(state): State<Arc<AppState>>) -> Htm
     }}
 
     async function runAudit(pid, name) {{
-      const slug = providerDefaultModels[pid] || "veriroute-demo-free";
+      const slug = providerDefaultModels[pid] || "solroute-demo-free";
       const res = await fetch("/v1/audits/run", {{
         method: "POST",
         headers: {{ "Content-Type": "application/json" }},

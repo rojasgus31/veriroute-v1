@@ -1,4 +1,4 @@
-# VeriRoute V2 Frontend Overhaul — Split Flagship Site (`/`) & Full-Screen Studio (`/studio`)
+# SolRoute V2 Frontend Overhaul — Split Flagship Site (`/`) & Full-Screen Studio (`/studio`)
 
 **Date:** 2026-12-04  
 **Status:** Draft — Awaiting Partner Approval  
@@ -6,9 +6,9 @@
 
 ## 1. Intent & Why
 
-VeriRoute's Rust backend, Solana `Token-2022` `$CREDIT` + `x402` settlement engine, Ed25519 canary/fingerprint verification, and stdio MCP server are complete (`21/21` workspace tests passing). However, our current frontend crams marketing narrative, live chat, provider auditing, and GPU registration into a single dense multi-tab admin panel using inline styles and default system fonts.
+SolRoute's Rust backend, Solana `Token-2022` `$CREDIT` + `x402` settlement engine, Ed25519 canary/fingerprint verification, and stdio MCP server are complete (`21/21` workspace tests passing). However, our current frontend crams marketing narrative, live chat, provider auditing, and GPU registration into a single dense multi-tab admin panel using inline styles and default system fonts.
 
-Furthermore, VeriRoute's core thesis is **cryptographic verification over provider promises** ("don't trust an AI provider's zero-retention policy—verify every route mathematically"). Both the visual architecture and every line of copy must reflect zero-trust engineering precision at the caliber of `x.ai` and `figma.com`.
+Furthermore, SolRoute's core thesis is **cryptographic verification over provider promises** ("don't trust an AI provider's zero-retention policy—verify every route mathematically"). Both the visual architecture and every line of copy must reflect zero-trust engineering precision at the caliber of `x.ai` and `figma.com`.
 
 ## 2. Goals, Non-Goals & Anti-Goals
 
@@ -51,7 +51,7 @@ Furthermore, VeriRoute's core thesis is **cryptographic verification over provid
 ### 4.2 Surface A: `/` — Flagship Narrative Site (5 Strict Viewport Screens)
 
 1. **Fixed Top Header (`header.nav`, `72px`)**:
-   - Left: Geometric ring/prism mark + `VeriRoute` in `Geist` `20px`.
+   - Left: Geometric ring/prism mark + `SolRoute` in `Geist` `20px`.
    - Center/Links: `Proof`, `Routing`, `Providers`, `Developers` (clean `#id` anchors on `/`).
    - Right: Secondary plain link `Truth Board` (`/studio#truth`) + one filled pill primary CTA `Open Studio` (`/studio`).
 
@@ -73,19 +73,19 @@ Furthermore, VeriRoute's core thesis is **cryptographic verification over provid
 
 4. **Screen 3 — Live Topology Diagram Band (`section#routing.section`, `100svh`)**:
    - **Heading (`h2`)**: `One OpenAI endpoint across audited GPU lanes.` `<span class="muted">Breached nodes sever automatically in under 50 milliseconds.</span>`
-   - **Visual**: Full-width `assets/diagrams/diagram.js` (`lanes-agent` layout) with `3.2s` glowing emerald comet pulses running from `Client + Canary` -> `VeriRoute x402` -> parallel `Google Gemini`, `Groq OSS-120B`, and `DePIN H200` lanes (with local full-color SVG icons fetched via `icons.mjs`) -> `Solana Ed25519 Attestation`.
+   - **Visual**: Full-width `assets/diagrams/diagram.js` (`lanes-agent` layout) with `3.2s` glowing emerald comet pulses running from `Client + Canary` -> `SolRoute x402` -> parallel `Google Gemini`, `Groq OSS-120B`, and `DePIN H200` lanes (with local full-color SVG icons fetched via `icons.mjs`) -> `Solana Ed25519 Attestation`.
 
 5. **Screen 4 — Live Provider Snapshot & Economics (`section#providers.section`, `100svh`)**:
    - **6/6 Split**: Left column explains permissionless HTTPS GPU supply (`3%` protocol routing fee, strict RFC1918/loopback SSRF shield, `85/100` probationary entry) with CTA `List a GPU node` (`/studio#gpu`); right column renders clean `.rows` hydrated live from `GET /v1/providers/leaderboard` showing real-time trust scores and status.
 
 6. **Screen 5 — Closing Wordmark & Protocol Footer (`footer.closing.footer--dark`, `100svh`)**:
-   - `close--word` row with `h2` *"Route your first verified prompt"*, primary `Open Studio` button (`/studio`), full-width `VeriRoute` display wordmark, Solana Blink `/api/actions/topup` link, and explicit non-transferable `$CREDIT` + offchain canary disclosures.
+   - `close--word` row with `h2` *"Route your first verified prompt"*, primary `Open Studio` button (`/studio`), full-width `SolRoute` display wordmark, Solana Blink `/api/actions/topup` link, and explicit non-transferable `$CREDIT` + offchain canary disclosures.
 
 ### 4.3 Surface B: `/studio` — Dedicated Full-Viewport Workspace App (`100svh` App Shell)
 
 Designed like `grok.com` and `Linear`—zero marketing clutter, 100% focused utility sharing the exact `Geist` + `Geist Mono` font system and `#0B0C0E` / `#00E599` tokens:
 - **Slim Left Rail (`240px` desktop, collapsible sheet on `<768px`)**:
-  - Back to `/` (`VeriRoute` logo)
+  - Back to `/` (`SolRoute` logo)
   - 4 clean workspace views:
     1. **Verified Chat** (default): Full-height distraction-free conversation stream, horizontal model pills with real brand icons + `Ready` / `Connect Free Key` status, starter prompt chips, streaming indicator, and a crisp 1-line cryptographic receipt footer under each AI reply (with optional `Inspect Raw Headers` drawer).
     2. **Shadow API Truth Board**: Live provider telemetry list, 1-click **Test Honesty** (`POST /v1/audits/run`), **Live Routing Pulse Visualizer** with 1-click **Simulate Live Privacy Breach** (`GET /v1/canary/trap/:token`), **Restore Demo Nodes**, and inline `1200x630` signed SVG OpenGraph receipt gallery.

@@ -16,7 +16,7 @@ export async function GET(req: Request, props: { params: Promise<{ providerId: s
             color: 'white',
             fontFamily: 'sans-serif'
         }}>
-            <h1 style={{ fontSize: 60, fontWeight: 'bold' }}>VeriRoute Audit Receipt</h1>
+            <h1 style={{ fontSize: 60, fontWeight: 'bold' }}>SolRoute Audit Receipt</h1>
             <p style={{ fontSize: 30, color: '#10b981' }}>Provider ID: {providerId}</p>
             <p style={{ fontSize: 20, color: '#9ca3af' }}>Zero-Retention Canary & Fingerprint Verified</p>
         </div>,

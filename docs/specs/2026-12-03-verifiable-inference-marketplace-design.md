@@ -1,7 +1,7 @@
 # Verifiable AI Inference Marketplace on Solana — Architecture & Design Specification
 
 **Date:** 2026-12-03  
-**Working Codename:** VeriRoute (`$VERI` / `$CREDIT` — single-source configurable in `crates/app-config`)  
+**Working Codename:** SolRoute (`$VERI` / `$CREDIT` — single-source configurable in `crates/app-config`)  
 **Solana RFS Alignment:** *An Open Marketplace for AI Inference* (Jacob Creech, VP Technology, Solana Foundation)
 
 ## 1. Problem & Thesis

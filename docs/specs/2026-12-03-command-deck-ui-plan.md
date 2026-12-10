@@ -1,4 +1,4 @@
-# VeriRoute Command Deck & Live Routing Visualizer Implementation Plan
+# SolRoute Command Deck & Live Routing Visualizer Implementation Plan
 
 > **For agentic workers:** Implement this plan task-by-task in order, verifying each step before advancing and applying the `verification-before-completion` skill before claiming completion. Steps use checkbox (`- [ ]`) syntax for tracking.
 

@@ -6,7 +6,7 @@ use crate::{
     SolanaError,
 };
 
-pub const AUDIT_ATTESTATION_SCHEMA: &str = "veriroute.provider_audit.v1";
+pub const AUDIT_ATTESTATION_SCHEMA: &str = "solroute.provider_audit.v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditAttestationPayload {
@@ -39,7 +39,7 @@ fn compute_payload_digest_hex(payload: &AuditAttestationPayload) -> Result<Strin
 }
 
 fn signing_domain_message(payload_sha256_hex: &str) -> Vec<u8> {
-    format!("veriroute:attestation:v1|{payload_sha256_hex}").into_bytes()
+    format!("solroute:attestation:v1|{payload_sha256_hex}").into_bytes()
 }
 
 pub fn sign_audit_attestation(

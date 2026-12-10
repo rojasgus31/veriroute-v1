@@ -201,7 +201,7 @@ pub async fn flagship_landing_handler(State(state): State<Arc<AppState>>) -> Htm
                   <div class="ui-diff__head">
                     <svg class="ui-icon ui-diff__fold" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
                     <span class="ui-diff__tool" aria-hidden="true"><img data-icon="rust" src="assets/icons/rust.svg" alt=""></span>
-                    <span class="ui-diff__repo">veriroute</span><i class="ui-diff__slash" aria-hidden="true">/</i>
+                    <span class="ui-diff__repo">solroute</span><i class="ui-diff__slash" aria-hidden="true">/</i>
                     <span class="ui-diff__path"><span class="ui-diff__dir">gateway/</span><b>verification.rs</b></span>
                     <span class="ui-spacer"></span>
                     <span class="ui-diff__stat"><b class="is-add"><span class="ui-diff__was">+2</span><span class="ui-diff__now">+2</span></b></span>
@@ -263,14 +263,14 @@ pub async fn flagship_landing_handler(State(state): State<Arc<AppState>>) -> Htm
               <div class="ui ui-panel ui-term" data-ui="terminal-run">
                 <div class="ui-term__head">
                   <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span class="ui-term__title">veriroute-v1</span>
+                  <span class="ui-term__title">solroute-v1</span>
                   <span class="ui-meta">cargo</span>
                   <span class="ui-spacer"></span>
                   <span class="ui-chip ui-chip--plain ui-term__branch">main</span>
                 </div>
                 <div class="ui-term__screen" data-term-screen>
                   <div class="ui-term__track" data-term-track>
-                    <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/veriroute</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>bash scripts/smoke_demo.sh</span></div>
+                    <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/solroute</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>bash scripts/smoke_demo.sh</span></div>
                     <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">app-solana/settlement</span><span class="ui-term__n">3 tests</span><span class="ui-term__t">14ms</span></div>
                     <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">app-gateway/canary</span><span class="ui-term__n">10 tests</span><span class="ui-term__t">62ms</span></div>
                     <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">app-mcp/stdio-rpc</span><span class="ui-term__n">4 tools</span><span class="ui-term__t">19ms</span></div>
@@ -335,7 +335,7 @@ pub async fn flagship_landing_handler(State(state): State<Arc<AppState>>) -> Htm
       </div>
       <div class="span-6 start-7">
         <ul class="rows" id="liveProviderRows">
-          <li><span class="rows__name">{app_name} Devnet Sandbox<small>seed_veriroute_sandbox · zero-key trial</small></span><span class="rows__value">100/100</span></li>
+          <li><span class="rows__name">{app_name} Devnet Sandbox<small>seed_solroute_sandbox · zero-key trial</small></span><span class="rows__value">100/100</span></li>
           <li><span class="rows__name">Google Gemini Free Tier<small>gemini-2.5-flash · zero-retention</small></span><span class="rows__value">98/100</span></li>
           <li><span class="rows__name">Groq LPU Inference<small>openai/gpt-oss-120b · sub-90ms</small></span><span class="rows__value">97/100</span></li>
           <li><span class="rows__name">OpenRouter Free Router<small>meta-llama/llama-3.3-70b:free</small></span><span class="rows__value">94/100</span></li>

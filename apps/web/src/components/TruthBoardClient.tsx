@@ -74,14 +74,14 @@ export function TruthBoardClient() {
   const [audits, setAudits] = useState<AuditEntry[]>([]);
   const [disclosures, setDisclosures] = useState<Disclosures | null>(null);
 
-  const [selectedModel, setSelectedModel] = useState<string>("veriroute-demo-free");
+  const [selectedModel, setSelectedModel] = useState<string>("solroute-demo-free");
   const [prompt, setPrompt] = useState<string>(
-    "Explain in 2 crisp sentences how VeriRoute catches AI providers that secretly log user prompts."
+    "Explain in 2 crisp sentences how SolRoute catches AI providers that secretly log user prompts."
   );
   const [messages, setMessages] = useState<ChatItem[]>([
     {
       role: "assistant",
-      text: "Pick any Ready model above and send a prompt. Select veriroute-demo-paid to watch real-time micro-USD settlement and TGE points accrue, or click + Live AI Keys on the left rail to paste a free Google AI Studio key for live Gemini 2.5 Flash responses.",
+      text: "Pick any Ready model above and send a prompt. Select solroute-demo-paid to watch real-time micro-USD settlement and TGE points accrue, or click + Live AI Keys on the left rail to paste a free Google AI Studio key for live Gemini 2.5 Flash responses.",
     },
   ]);
   const [sending, setSending] = useState<boolean>(false);
@@ -235,7 +235,7 @@ export function TruthBoardClient() {
 
   async function runCanaryProbe(providerId: string, providerName: string) {
     const matching = models.find((m) => m.owned_by === providerId);
-    const slug = matching ? matching.id : "veriroute-demo-free";
+    const slug = matching ? matching.id : "solroute-demo-free";
     const res = await fetch("/v1/audits/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -383,7 +383,7 @@ export function TruthBoardClient() {
           >
             <a href="/" style={{ display: "inline-flex", alignItems: "center", gap: 10, color: "var(--text)", fontWeight: 600, fontSize: 16 }}>
               <span style={{ width: 18, height: 18, borderRadius: "50%", border: "2.2px solid var(--emerald)", display: "inline-block" }} />
-              VeriRoute
+              SolRoute
             </a>
             <span style={{ fontFamily: "var(--mono)", fontSize: 11, padding: "2px 7px", borderRadius: 99, background: "var(--emerald-dim)", color: "var(--emerald)" }}>
               devnet
@@ -599,7 +599,7 @@ export function TruthBoardClient() {
                   <g transform={`translate(175, ${midY - 28})`}>
                     <rect width={105} height={56} rx={11} fill="#15181d" stroke="#00e599" />
                     <text x={12} y={23} fill="#00e599" fontFamily="monospace" fontSize={10}>ROUTER</text>
-                    <text x={12} y={40} fill="#f2f4f3" fontSize={12.5} fontWeight={600}>VeriRoute</text>
+                    <text x={12} y={40} fill="#f2f4f3" fontSize={12.5} fontWeight={600}>SolRoute</text>
                   </g>
                   <g transform={`translate(745, ${midY - 26})`}>
                     <rect width={140} height={52} rx={10} fill="#111317" stroke="#38bdf8" />

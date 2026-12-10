@@ -1,10 +1,10 @@
-# VeriRoute
+# SolRoute
 
 Open, verifiable AI inference marketplace, zero-retention canary auditor, and `x402` settlement router built in Rust on Solana.
 
 ## Overview
 
-VeriRoute provides a unified OpenAI-compatible streaming API, interactive **Shadow API Truth Board**, and single-binary **Model Context Protocol (MCP)** server across independent AI inference providers while continuously auditing provider honesty:
+SolRoute provides a unified OpenAI-compatible streaming API, interactive **Shadow API Truth Board**, and single-binary **Model Context Protocol (MCP)** server across independent AI inference providers while continuously auditing provider honesty:
 
 - **Zero-Retention Canary Traps:** Embeds single-use honeypot URLs inside synthetic zero-retention prompts. Any provider or downstream logging pipeline that fetches or scrapes prompt URLs is immediately slashed to `0` trust, banned from routing, and recorded on a signed breach receipt.
 - **Deterministic Model Fingerprinting:** Probes endpoints at `temperature = 0, seed = 42` alongside optional hardware TEE attestation inspection to detect silent model downgrades or quantized weight swaps.
@@ -72,8 +72,8 @@ Build the release binary with `cargo build --release -p app-mcp` and add it to y
 ```json
 {
   "mcpServers": {
-    "veriroute": {
-      "command": "/ABSOLUTE/PATH/TO/veriroute-v1/target/release/app-mcp",
+    "solroute": {
+      "command": "/ABSOLUTE/PATH/TO/solroute-v1/target/release/app-mcp",
       "env": {
         "SOLANA_CLUSTER": "devnet"
       }

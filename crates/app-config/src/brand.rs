@@ -33,7 +33,7 @@ pub struct BrandConfig {
 impl Default for BrandConfig {
     fn default() -> Self {
         Self {
-            app_name: "VeriRoute".to_string(),
+            app_name: "SolRoute".to_string(),
             main_token_symbol: "VERI".to_string(),
             credit_token_symbol: "CREDIT".to_string(),
             routing_fee_bps: 300,

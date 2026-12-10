@@ -1,4 +1,4 @@
-# VeriRoute V2 Split Flagship Site (`/`) & Full-Screen Studio (`/studio`) Implementation Plan
+# SolRoute V2 Split Flagship Site (`/`) & Full-Screen Studio (`/studio`) Implementation Plan
 
 > **For agentic workers:** Implement this plan task-by-task in order, verifying each step before advancing and applying the `verification-before-completion` skill before claiming completion. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -20,7 +20,7 @@
 ## Review Focus
 
 1. **Path traversal on `/assets/*path` in Rust gateway**: Requests like `/assets/../../Cargo.toml` or encoded `..` segments must be rejected with `400 Bad Request` or `404 Not Found` before touching the filesystem. *(Pinned in Task 1)*
-2. **Working directory independence for `cargo run -p app-gateway`**: Whether launched from repo root (`veriroute-v1/`) or inside `crates/app-gateway/`, the static asset resolver must locate `apps/web/public/assets/` reliably via `CARGO_MANIFEST_DIR` fallback. *(Pinned in Task 1)*
+2. **Working directory independence for `cargo run -p app-gateway`**: Whether launched from repo root (`solroute-v1/`) or inside `crates/app-gateway/`, the static asset resolver must locate `apps/web/public/assets/` reliably via `CARGO_MANIFEST_DIR` fallback. *(Pinned in Task 1)*
 3. **Viewport overflow or section-bleed on `/` at `1440x900`, `768x1024`, and `390x844`**: Headless Chrome `check.mjs` / `consistency.mjs` must verify zero horizontal scroll (`overflow-x`), clean `100svh`/`200svh` section boundaries, and legible contrast. *(Pinned in Task 2)*
 4. **Deep-linking into `/studio` views (`#chat`, `#truth`, `#gpu`, `#credits`)**: Clicking `Truth Board` (`/studio#truth`) or `List a GPU node` (`/studio#gpu`) from `/` must open `/studio` directly on the requested left-rail view. *(Pinned in Task 1 & Task 3)*
 5. **Preserving all existing `/v1/*`, OpenGraph SVG, and Solana Blinks contracts**: `GET /actions.json`, `GET|POST /api/actions/topup`, `GET /v1/receipts/:id/og.svg`, `GET /v1/credits/balance` (`points_accrued`), and `POST /v1/providers/register` must remain 100% green. *(Pinned in Task 1)*

@@ -1,11 +1,11 @@
-# VeriRoute Command Deck & Live Routing Visualizer — Frontend Redesign Spec
+# SolRoute Command Deck & Live Routing Visualizer — Frontend Redesign Spec
 
 **Date:** 2026-12-03  
 **Size:** Focused UI & Gateway UX Upgrade (Approach 1)  
 **Surfaces Updated:** Built-in Gateway App (`crates/app-gateway/src/blinks_and_ui.rs` at `127.0.0.1:8080`) + Standalone Next.js 15 App (`apps/web/`)
 
 ## 1. Intent & Why
-Replace the dense two-box developer utility layout and placeholder Next.js stub pages with a sleek, institutional-grade `x.ai` / `Linear`-caliber web application. Visitors, Solana Foundation RFS grant reviewers, and everyday AI users should grasp VeriRoute's core moat—catching prompt-logging shadow providers and settling compute on Solana—within three seconds, while chatting and testing audits without touching Terminal commands or raw JSON.
+Replace the dense two-box developer utility layout and placeholder Next.js stub pages with a sleek, institutional-grade `x.ai` / `Linear`-caliber web application. Visitors, Solana Foundation RFS grant reviewers, and everyday AI users should grasp SolRoute's core moat—catching prompt-logging shadow providers and settling compute on Solana—within three seconds, while chatting and testing audits without touching Terminal commands or raw JSON.
 
 ## 2. Visual System & Anti-Goals
 - **Palette (Zero Violet/Purple):** Deep obsidian ground (`#05070B`), elevated carbon-glass surfaces (`#0B101B` / `#101827`), `1px` precision titanium borders (`#1C283E`), phosphor-emerald primary signal (`#00FFA3`), ice-cyan secondary telemetry (`#38BDF8`), amber key-warning (`#F59E0B`), and crimson breach alert (`#FF3B5C`).
@@ -20,7 +20,7 @@ Replace the dense two-box developer utility layout and placeholder Next.js stub 
 ## 4. Architecture & 4-View Specification
 
 ### Persistent Top Command Bar & Modal
-- **Left:** Precision geometric brand mark + dynamic `BrandConfig` wordmark (`VeriRoute`) + live cluster pill (`DEVNET`).
+- **Left:** Precision geometric brand mark + dynamic `BrandConfig` wordmark (`SolRoute`) + live cluster pill (`DEVNET`).
 - **Center Segmented Nav:** `Overview` | `Verified Chat` | `Truth Board` | `Credits & List GPU`.
 - **Right Telemetry & Controls:** Live `$CREDIT` balance + `TGE Points` counter (`GET /v1/credits/balance`), `+ Live AI Keys` modal trigger (`POST /v1/admin/provider-keys`), and `Connect Wallet` button (Phantom / Solflare / Backpack auto-binding).
 
@@ -28,8 +28,8 @@ Replace the dense two-box developer utility layout and placeholder Next.js stub 
 - **Editorial Headline & Instant Actions:** Concise statement of verifiable zero-retention AI routing on Solana with two primary CTAs: **Open Verified Chat** and **Trigger Live Leak Simulation**.
 - **Interactive SVG Routing Topology (`app-frame`):**
   - Left node: `Encrypted Prompt + Canary Trap`
-  - Center hub: `VeriRoute Rust Router (x402 + Trust Engine)`
-  - Right parallel lanes: Dynamically rendered from live `/v1/providers/leaderboard` (`VeriRoute Sandbox`, `Google Gemini`, `Groq LPU`, `OpenRouter`, plus any self-listed GPU nodes).
+  - Center hub: `SolRoute Rust Router (x402 + Trust Engine)`
+  - Right parallel lanes: Dynamically rendered from live `/v1/providers/leaderboard` (`SolRoute Sandbox`, `Google Gemini`, `Groq LPU`, `OpenRouter`, plus any self-listed GPU nodes).
   - Animated phosphor-emerald pulses travel along active verified lanes into a `Solana Ed25519 Attestation` anchor. Any provider with `canary_breached == true` turns its lane crimson (`BANNED — 0/100`), halts pulses on that lane, and visibly reroutes traffic to the highest-trust healthy lane.
 - **3 Live Telemetry KPI Strip:** Active Verified Providers, Signed Solana Audit Receipts, and Routing Fee (`3.00%` / `$0.00` Demo Mode).
 

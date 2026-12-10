@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-echo "Running VeriRoute V1 Smoke Verification..."
+echo "Running SolRoute V1 Smoke Verification..."
 
 # 1. Run Cargo tests across workspace
 cargo test --workspace

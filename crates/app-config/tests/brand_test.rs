@@ -5,14 +5,14 @@ use app_config::{
 };
 
 #[test]
-fn defaults_to_veriroute_devnet_zero_cost_mode_with_300_bps_fee() {
+fn defaults_to_solroute_devnet_zero_cost_mode_with_300_bps_fee() {
     let env = HashMap::new();
     let cfg = get_brand_config_from_map(&env);
 
-    assert_eq!(cfg.app_name, "VeriRoute");
+    assert_eq!(cfg.app_name, "SolRoute");
     assert_eq!(cfg.main_token_symbol, "VERI");
     assert_eq!(cfg.credit_token_symbol, "CREDIT");
-    assert_eq!(cfg.domain, "veriroute.so");
+    assert_eq!(cfg.domain, "solroute.so");
     assert_eq!(cfg.solana_cluster, SolanaCluster::Devnet);
     assert!(cfg.free_tier_demo_mode);
     assert_eq!(cfg.routing_fee_bps, 300);

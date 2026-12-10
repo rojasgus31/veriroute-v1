@@ -9,8 +9,8 @@ export async function GET(req: Request) {
     };
 
     const payload = {
-        title: "Top-up VeriRoute $CREDIT",
-        icon: "https://veriroute.ai/icon.png",
+        title: "Top-up SolRoute $CREDIT",
+        icon: "https://solroute.ai/icon.png",
         description: "Burn $CREDIT tokens on Solana to fund verifiable AI inference credits (Non-transferable, non-refundable compute credits).",
         label: "Burn $CREDIT",
         links: {

@@ -74,10 +74,10 @@ pub fn get_brand_config_from_map(env: &HashMap<String, String>) -> BrandConfig {
             .to_string()
     };
 
-    let app_name = non_empty("APP_BRAND_NAME", "VeriRoute");
+    let app_name = non_empty("APP_BRAND_NAME", "SolRoute");
     let main_token_symbol = non_empty("APP_TOKEN_SYMBOL", "VERI");
     let credit_token_symbol = non_empty("APP_CREDIT_SYMBOL", "CREDIT");
-    let domain = non_empty("APP_DOMAIN", "veriroute.so");
+    let domain = non_empty("APP_DOMAIN", "solroute.so");
 
     let solana_cluster = match env.get("SOLANA_CLUSTER").map(|s| s.trim()) {
         Some("mainnet-beta") => SolanaCluster::MainnetBeta,
