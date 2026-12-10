@@ -1,4 +1,34 @@
-@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&family=Instrument+Serif:ital@0;1&display=swap");
+/* Tailwind v4 without preflight, so the existing /studio and /dashboard styles stay as they are. */
+@import "tailwindcss/theme.css";
+@import "tailwindcss/utilities.css";
+@import "tw-animate-css";
+
+/* Map the shadcn semantic tokens to Tailwind color utilities (bg-primary, text-muted-foreground, ...). */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
 
 :root {
   --bg: #0b0c0e;
@@ -24,6 +54,97 @@
   --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/*
+ * Landing surface. Values are DESIGN.md's committed tokens, scoped to .landing so the
+ * /studio and /dashboard surfaces keep the palette they already ship.
+ */
+.landing {
+  --ink-canvas: #07080d;
+  --ink-page: #0b0d14;
+  --ink-card: #11141c;
+  --ink-raised: #1a1e28;
+  --ink-hair: rgba(238, 240, 245, 0.08);
+  --ink-hair-strong: rgba(238, 240, 245, 0.14);
+  --ink-text: #eef0f5;
+  --ink-text-2: #a3a9b8;
+  --ink-muted: #7a8296;
+  --ink-accent: #00e599;
+  --ink-accent-ink: #04140d;
+  --ink-danger: #e5484d;
+  --ink-pending: #ffb86b;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* shadcn/ui semantic tokens, mapped onto the committed ramp */
+  --background: var(--ink-page);
+  --foreground: var(--ink-text);
+  --card: var(--ink-card);
+  --card-foreground: var(--ink-text);
+  --popover: var(--ink-card);
+  --popover-foreground: var(--ink-text);
+  --primary: var(--ink-accent);
+  --primary-foreground: var(--ink-accent-ink);
+  --secondary: var(--ink-raised);
+  --secondary-foreground: var(--ink-text);
+  --muted: var(--ink-raised);
+  --muted-foreground: var(--ink-text-2);
+  --accent: var(--ink-raised);
+  --accent-foreground: var(--ink-text);
+  --destructive: var(--ink-danger);
+  --border: var(--ink-hair);
+  --input: var(--ink-hair-strong);
+  --ring: var(--ink-accent);
+  --radius: 0.75rem;
+  --radius-control: 0.625rem;
+
+  background: var(--ink-page);
+  color: var(--ink-text);
+  font-family: var(--sans);
+}
+
+html:has(.landing) {
+  background: #07080d;
+}
+
+/* Browser surfaces: the parts we did not draw still carry the design. */
+.landing ::selection {
+  background: color-mix(in oklch, var(--ink-accent), transparent 72%);
+  color: var(--ink-text);
+}
+
+.landing {
+  caret-color: var(--ink-accent);
+  scrollbar-color: var(--ink-hair-strong) var(--ink-page);
+  scrollbar-width: thin;
+}
+
+.landing ::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+.landing ::-webkit-scrollbar-track {
+  background: var(--ink-page);
+}
+.landing ::-webkit-scrollbar-thumb {
+  background: var(--ink-hair-strong);
+  border: 3px solid var(--ink-page);
+  border-radius: 999px;
+}
+.landing ::-webkit-scrollbar-thumb:hover {
+  background: #343a4a;
+}
+
+.landing :focus-visible {
+  outline: 2px solid var(--ink-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.landing [data-numeric],
+.landing .tabular {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -42,6 +163,182 @@ body {
 a {
   color: var(--emerald);
   text-decoration: none;
+}
+
+:where(.landing) a {
+  color: inherit;
+  text-underline-offset: 0.25em;
+  text-decoration-thickness: from-font;
+}
+
+/* ---- Map ---------------------------------------------------------------- */
+
+.atlas-display {
+  font-family: "Instrument Serif", Georgia, serif;
+}
+.atlas {
+  cursor: grab;
+  user-select: none;
+}
+.atlas:active {
+  cursor: grabbing;
+}
+.atlas:focus-visible {
+  outline: 2px solid var(--ink-accent);
+  outline-offset: -3px;
+}
+.atlas[data-moving] .atlas-tile {
+  will-change: transform;
+}
+.atlas-fade {
+  background: linear-gradient(var(--ink-page), transparent 9%, transparent 88%, var(--ink-page));
+}
+/* No script: a plain readable column. */
+.atlas:not([data-ready]) {
+  overflow: auto;
+  cursor: auto;
+  user-select: auto;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 16px;
+}
+.atlas:not([data-ready]) .atlas-tile {
+  max-width: 720px;
+  min-height: 200px;
+}
+.atlas:not([data-ready]) .atlas-tile[data-copy] {
+  display: none;
+}
+.atlas:not([data-ready]) [data-tile="headline"] {
+  order: -2;
+}
+.atlas:not([data-ready]) [data-tile="router"] {
+  order: -1;
+}
+.atlas:not([data-ready]) > :not(.atlas-tile) {
+  display: none;
+}
+.atlas[data-ready] .atlas-tile {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+html.m-enter [data-enter] .atlas-tile {
+  animation: atlas-in 0.9s var(--ease) backwards;
+}
+@keyframes atlas-in {
+  from { opacity: 0; filter: blur(6px); }
+}
+.atlas-link {
+  transition: border-color 0.2s var(--ease), filter 0.2s var(--ease);
+}
+.atlas-link:hover {
+  filter: brightness(1.12);
+  border-color: var(--ink-accent);
+}
+.atlas-button {
+  transition: filter 0.2s var(--ease), transform 0.12s var(--ease);
+}
+.atlas-button:hover {
+  filter: brightness(1.12);
+}
+.atlas-button:active {
+  transform: scale(0.98);
+}
+.atlas-cell {
+  transition: background-color 0.2s var(--ease);
+}
+.atlas-cell:hover {
+  background-color: var(--ink-raised);
+}
+.atlas-world {
+  transition: opacity 0.4s var(--ease);
+}
+.atlas-world[data-dim="true"] {
+  opacity: 0.35;
+}
+.atlas-panel {
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform 0.55s var(--ease), visibility 0s 0.55s;
+}
+.atlas-panel[data-open="true"] {
+  transform: none;
+  visibility: visible;
+  transition: transform 0.55s var(--ease), visibility 0s;
+}
+.landing .atlas-panel:focus-visible {
+  outline: none;
+  border-top: 2px solid var(--ink-accent);
+}
+.atlas-panel summary::-webkit-details-marker {
+  display: none;
+}
+.atlas-panel[data-open="true"] .atlas-journey {
+  animation: atlas-rise 0.6s var(--ease) backwards;
+}
+.atlas-journey:nth-child(2) { animation-delay: 0.08s !important; }
+.atlas-journey:nth-child(3) { animation-delay: 0.16s !important; }
+.atlas-journey:nth-child(4) { animation-delay: 0.24s !important; }
+.atlas-journey:nth-child(5) { animation-delay: 0.32s !important; }
+@keyframes atlas-rise {
+  from { opacity: 0; transform: translateY(12px); }
+}
+.atlas-journey-dot {
+  animation: atlas-beat 3s var(--ease) infinite;
+}
+.atlas-journey:nth-child(2) .atlas-journey-dot { animation-delay: 0.5s; }
+.atlas-journey:nth-child(3) .atlas-journey-dot { animation-delay: 1s; }
+.atlas-journey:nth-child(4) .atlas-journey-dot { animation-delay: 1.5s; }
+.atlas-journey:nth-child(5) .atlas-journey-dot { animation-delay: 2s; }
+@keyframes atlas-beat {
+  0%, 30%, 100% { transform: scale(1); opacity: 0.35; }
+  12% { transform: scale(1.5); opacity: 1; }
+}
+.atlas-step {
+  animation: atlas-step 3.6s var(--ease) infinite;
+}
+.atlas-loop:hover .atlas-step,
+.atlas-loop[data-paused="true"] .atlas-step {
+  animation-play-state: paused;
+}
+@keyframes atlas-step {
+  0% { opacity: 0.3; transform: translateY(4px); }
+  10%, 78% { opacity: 1; transform: translateY(0); }
+  92%, 100% { opacity: 0.3; transform: translateY(4px); }
+}
+.atlas-marquee {
+  animation: atlas-marquee 36s linear infinite;
+}
+.atlas-ticker:hover .atlas-marquee,
+.atlas-ticker[data-paused="true"] .atlas-marquee {
+  animation-play-state: paused;
+}
+@keyframes atlas-marquee {
+  to { transform: translateX(-50%); }
+}
+.atlas-orbit {
+  transform-origin: 27px 27px;
+  animation: atlas-orbit 3.2s linear infinite;
+}
+@keyframes atlas-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-tile,
+  .atlas-step,
+  .atlas-marquee,
+  .atlas-orbit,
+  .atlas-journey,
+  .atlas-journey-dot {
+    animation: none !important;
+  }
+  .atlas-pulse {
+    display: none;
+  }
 }
 
 @keyframes routePulse {
@@ -68,5 +365,10 @@ a {
   }
   .pulse-line {
     animation: none !important;
+  }
+  .lift:hover .lift-surface,
+  .lift:focus-visible .lift-surface {
+    transform: none;
+    border-color: var(--ink-hair-strong);
   }
 }
