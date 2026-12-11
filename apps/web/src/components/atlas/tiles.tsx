@@ -75,6 +75,7 @@ function Router() {
   const svg = useRef<SVGSVGElement>(null);
   const dots = useRef<SVGCircleElement[]>([]);
   const glows = useRef<SVGRectElement[]>([]);
+  const paths = useRef<SVGPathElement[]>([]);
   const tl = useRef<gsap.core.Timeline | null>(null);
   const [paused, setPaused] = useState(false);
   const { contextSafe } = useGSAP({ scope: svg });
@@ -82,21 +83,38 @@ function Router() {
   const startAnimation = contextSafe(() => {
     tl.current = gsap.timeline({ repeat: -1 });
 
-    // Three lanes with start → checks → provider motion + glow on provider box
-    const moves = [
-      { start: { x: 120, y: 180 }, end: { x: 420, y: 70 }, delay: 0 },
-      { start: { x: 120, y: 180 }, end: { x: 420, y: 180 }, delay: CYCLE },
-      { start: { x: 120, y: 180 }, end: { x: 420, y: 290 }, delay: CYCLE * 2 },
-    ];
+    // Animate each dot along its path
+    lanes.forEach((lane, i) => {
+      const path = paths.current[i];
+      const delay = i * CYCLE;
 
-    moves.forEach((move, i) => {
-      tl.current!.to(dots.current[i], { attr: { cx: move.end.x, cy: move.end.y, opacity: 1 }, duration: LANE_MOTION, ease: "power1.inOut" }, move.delay);
-      tl.current!.to(dots.current[i], { attr: { opacity: 0 }, duration: 0.2 }, `${move.delay}+=${LANE_MOTION}`);
-      tl.current!.set(dots.current[i], { attr: { cx: move.start.x, cy: move.start.y, opacity: 0 } }, `${move.delay}+=${LANE_MOTION + LANE_PAUSE}`);
+      // Motion along path with opacity fade in
+      tl.current!.to(
+        dots.current[i],
+        {
+          motionPath: { path, align: "center", alignOrigin: [0.5, 0.5] },
+          opacity: 1,
+          duration: LANE_MOTION,
+          ease: "power1.inOut",
+        },
+        delay,
+      );
 
-      // Glow the provider box during motion
-      tl.current!.to(glows.current[i], { attr: { opacity: 1 }, duration: 0.1 }, `${move.delay}+=${LANE_MOTION * 0.8}`);
-      tl.current!.to(glows.current[i], { attr: { opacity: 0 }, duration: 0.1 }, `${move.delay}+=${LANE_MOTION}`);
+      // Fade out
+      tl.current!.to(dots.current[i], { opacity: 0, duration: 0.2 }, `${delay}+=${LANE_MOTION}`);
+
+      // Reset to start (all paths begin at 120, 180)
+      tl.current!.set(
+        dots.current[i],
+        {
+          attr: { cx: 120, cy: 180, opacity: 0 },
+        },
+        `${delay}+=${LANE_MOTION + LANE_PAUSE}`,
+      );
+
+      // Glow provider box
+      tl.current!.to(glows.current[i], { opacity: 1, duration: 0.1 }, `${delay}+=${LANE_MOTION * 0.8}`);
+      tl.current!.to(glows.current[i], { opacity: 0, duration: 0.1 }, `${delay}+=${LANE_MOTION}`);
     });
   });
 
@@ -115,8 +133,8 @@ function Router() {
   return (
     <div className="relative flex h-full w-full items-center overflow-hidden rounded-[10px] border border-[var(--ink-hair-strong)] bg-[var(--ink-page)] px-6">
       <svg ref={svg} viewBox="0 20 560 320" className="block h-full w-full" role="img" aria-label="One request at a time goes through the checks to a provider">
-        {lanes.map((l) => (
-          <path key={l.label} d={l.d} fill="none" stroke="var(--ink-hair-strong)" strokeWidth="1.5" />
+        {lanes.map((l, i) => (
+          <path key={l.label} ref={(el) => { if (el) paths.current[i] = el; }} d={l.d} fill="none" stroke="var(--ink-hair-strong)" strokeWidth="1.5" />
         ))}
 
         {lanes.map((l, i) => (
