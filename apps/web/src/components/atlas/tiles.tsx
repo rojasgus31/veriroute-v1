@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowUpRight, Pause, Play } from "lucide-react";
 import { gsap, useGSAP } from "@/lib/gsap";
@@ -78,9 +78,8 @@ function Router() {
   const paths = useRef<SVGPathElement[]>([]);
   const tl = useRef<gsap.core.Timeline | null>(null);
   const [paused, setPaused] = useState(false);
-  const { contextSafe } = useGSAP({ scope: svg });
-
-  const startAnimation = contextSafe(() => {
+  /* Built once. Re-renders (the pause button) must not start a second timeline. */
+  useGSAP(() => {
     tl.current = gsap.timeline({ repeat: -1 });
 
     // Animate each dot along its path
@@ -88,12 +87,14 @@ function Router() {
       const path = paths.current[i];
       const delay = i * CYCLE;
 
-      // Motion along path with opacity fade in
+      // Solid almost at once, so it reads clearly on the shared straight stretch
+      tl.current!.to(dots.current[i], { opacity: 1, duration: 0.12, ease: "none" }, delay);
+
+      // Motion along path
       tl.current!.to(
         dots.current[i],
         {
           motionPath: { path, align: "center", alignOrigin: [0.5, 0.5] },
-          opacity: 1,
           duration: LANE_MOTION,
           ease: "power1.inOut",
         },
@@ -116,7 +117,7 @@ function Router() {
       tl.current!.to(glows.current[i], { opacity: 1, duration: 0.1 }, `${delay}+=${LANE_MOTION * 0.8}`);
       tl.current!.to(glows.current[i], { opacity: 0, duration: 0.1 }, `${delay}+=${LANE_MOTION}`);
     });
-  });
+  }, { scope: svg });
 
   const toggle = () => {
     if (tl.current) {
@@ -124,11 +125,6 @@ function Router() {
       setPaused(!paused);
     }
   };
-
-  // Start animation on mount
-  useEffect(() => {
-    startAnimation();
-  }, [startAnimation]);
 
   return (
     <div className="relative flex h-full w-full items-center overflow-hidden rounded-[10px] border border-[var(--ink-hair-strong)] bg-[var(--ink-page)] px-6">

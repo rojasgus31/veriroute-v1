@@ -101,8 +101,9 @@
   font-family: var(--sans);
 }
 
-html:has(.landing) {
-  background: #07080d;
+html:has(.landing),
+html:has(.landing) body {
+  background: #0b0d14;
 }
 
 /* Browser surfaces: the parts we did not draw still carry the design. */
