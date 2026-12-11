@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: sunroute-gateway
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: GATEWAY_HOST
+        value: 0.0.0.0
+      - key: SOLANA_CLUSTER
+        value: devnet
+      - key: FREE_TIER_DEMO_MODE
+        value: "true"
+      - key: APP_BRAND_NAME
+        value: SunRoute
+      - key: APP_TOKEN_SYMBOL
+        value: SUNR
+      - key: APP_CREDIT_SYMBOL
+        value: USDC
+      - key: APP_DOMAIN
+        value: sunroute.so
+      - key: DATABASE_PATH
+        value: /tmp/sunroute.db

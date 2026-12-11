@@ -26,12 +26,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let cloud_port_env = std::env::var("PORT").ok().and_then(|v| v.parse::<u16>().ok());
     let port: u16 = std::env::var("GATEWAY_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
+        .or(cloud_port_env)
         .unwrap_or(8080);
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let default_host = if cloud_port_env.is_some() {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    };
+    let host_str = std::env::var("GATEWAY_HOST").unwrap_or_else(|_| default_host.to_string());
+    let ip: std::net::IpAddr = host_str
+        .parse()
+        .unwrap_or_else(|_| std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+
+    let addr = SocketAddr::new(ip, port);
     let app_name = brand.app_name.clone();
     let cluster = brand.solana_cluster.as_str();
 

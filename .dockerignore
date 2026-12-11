@@ -1,0 +1,11 @@
+target/
+apps/web/node_modules/
+apps/web/.next/
+.git/
+.playwright-mcp/
+local-backup/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+.env

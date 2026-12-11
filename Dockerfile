@@ -1,0 +1,27 @@
+# Multi-stage $0 Free-Tier Container Build for SunRoute Rust Gateway (Render / Koyeb / Fly.io)
+FROM rust:1.85-bookworm AS builder
+WORKDIR /app
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+RUN cargo build --release -p app-gateway
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+
+COPY --from=builder /app/target/release/app-gateway /app/app-gateway
+COPY apps/web/public/assets /app/apps/web/public/assets
+
+ENV GATEWAY_HOST=0.0.0.0
+ENV PORT=8080
+ENV DATABASE_PATH=/tmp/sunroute.db
+ENV SOLANA_CLUSTER=devnet
+ENV FREE_TIER_DEMO_MODE=true
+ENV APP_BRAND_NAME=SunRoute
+ENV APP_TOKEN_SYMBOL=SUNR
+ENV APP_CREDIT_SYMBOL=USDC
+
+EXPOSE 8080
+CMD ["/app/app-gateway"]
