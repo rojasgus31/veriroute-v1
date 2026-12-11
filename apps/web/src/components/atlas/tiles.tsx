@@ -61,7 +61,7 @@ function Headline() {
 }
 
 const lanes = [
-  { label: "SolRoute", y: 70, d: "M 120 180 L 330 180 C 385 180, 385 70, 420 70" },
+  { label: "SunRoute", y: 70, d: "M 120 180 L 330 180 C 385 180, 385 70, 420 70" },
   { label: "Gemini", y: 180, d: "M 120 180 L 420 180" },
   { label: "Groq", y: 290, d: "M 120 180 L 330 180 C 385 180, 385 290, 420 290" },
 ];

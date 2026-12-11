@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "==> [1/3] Running full SolRoute Rust workspace test suite..."
+echo "==> [1/3] Running full SunRoute Rust workspace test suite..."
 cargo test --workspace
 
 echo "==> [2/3] Typechecking all workspace targets (libs, binaries, tests)..."

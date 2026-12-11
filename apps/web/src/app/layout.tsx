@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { faqs } from "@/components/landing/data";
 
-const brandName = process.env.NEXT_PUBLIC_BRAND_NAME || "SolRoute";
+const brandName = process.env.NEXT_PUBLIC_BRAND_NAME || "SunRoute";
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 
 const title = `${brandName} — one API for AI models you can check`;

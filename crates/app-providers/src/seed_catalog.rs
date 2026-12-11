@@ -35,24 +35,24 @@ impl SeedProviderSpec {
 pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
     vec![
         SeedProviderSpec {
-            id: "seed_solroute_sandbox",
-            name: "SolRoute Devnet Sandbox (Instant Demo — No Key Needed)",
+            id: "seed_sunroute_sandbox",
+            name: "SunRoute Devnet Sandbox (Instant Demo — No Key Needed)",
             tls: true,
-            host: "sandbox.solroute.internal",
+            host: "sandbox.sunroute.internal",
             base_path: "/v1",
             trust_score: 99,
             models: vec![
                 SeedModelSpec {
-                    model_slug: "solroute-demo-free",
-                    upstream_model_id: "solroute-sandbox-v1-free",
+                    model_slug: "sunroute-demo-free",
+                    upstream_model_id: "sunroute-sandbox-v1-free",
                     price_micros_per_million: 0,
                     avg_latency_ms: 18,
                     supports_zero_retention: true,
                     is_free_demo: true,
                 },
                 SeedModelSpec {
-                    model_slug: "solroute-demo-paid",
-                    upstream_model_id: "solroute-sandbox-v1-paid",
+                    model_slug: "sunroute-demo-paid",
+                    upstream_model_id: "sunroute-sandbox-v1-paid",
                     price_micros_per_million: 50_000_000, // 1,000 tokens = $0.05 + 3% fee = $0.0515
                     avg_latency_ms: 22,
                     supports_zero_retention: true,

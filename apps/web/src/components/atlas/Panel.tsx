@@ -84,7 +84,7 @@ function content(id: string, providers: ProviderRow[]) {
             </details>
           ))}
           <p className="m-0 mt-8 border-t border-[var(--ink-hair-strong)] pt-5 text-[13px] leading-6 text-[var(--ink-muted)]">
-            © 2026 SolRoute. Activated credit is non-transferable and non-refundable.{" "}
+            © 2026 SunRoute. Activated credit is non-transferable and non-refundable.{" "}
             <a href="/api/actions/topup" className="text-[var(--ink-text)] underline">Top up with a Solana Blink</a>
           </p>
         </>

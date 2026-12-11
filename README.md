@@ -1,14 +1,14 @@
-# SolRoute
+# SunRoute (`$SUNR`)
 
 Open, verifiable AI inference marketplace, zero-retention canary auditor, and `x402` settlement router built in Rust on Solana.
 
 ## Overview
 
-SolRoute provides a unified OpenAI-compatible streaming API, interactive **Shadow API Truth Board**, and single-binary **Model Context Protocol (MCP)** server across independent AI inference providers while continuously auditing provider honesty:
+SunRoute provides a unified OpenAI-compatible streaming API, interactive **Shadow API Truth Board**, and single-binary **Model Context Protocol (MCP)** server across independent AI inference providers while continuously auditing provider honesty:
 
 - **Zero-Retention Canary Traps:** Embeds single-use honeypot URLs inside synthetic zero-retention prompts. Any provider or downstream logging pipeline that fetches or scrapes prompt URLs is immediately slashed to `0` trust, banned from routing, and recorded on a signed breach receipt.
 - **Deterministic Model Fingerprinting:** Probes endpoints at `temperature = 0, seed = 42` alongside optional hardware TEE attestation inspection to detect silent model downgrades or quantized weight swaps.
-- **Solana Settlement (`x402`, Payment Channels & `SPL Token-2022`):** Supports machine-to-machine `HTTP 402` (`x-payment-required`) challenges, sub-millisecond Ed25519 Solana Payment Channel cumulative "bar tab" vouchers, replay-protected `CREDIT` (`1 CREDIT = $1.00` compute) `BurnChecked` activation, and **Solana Actions & Blinks** (`/api/actions/topup`).
+- **Solana Settlement (`$SUNR` + `USDC` via `x402`, Payment Channels & `SPL Token-2022`):** Supports machine-to-machine `HTTP 402` (`x-payment-required`) challenges, sub-millisecond Ed25519 Solana Payment Channel cumulative "bar tab" vouchers, replay-protected `USDC` (`1 USDC = $1.00` compute) activation with protocol fee buyback-and-burn of `$SUNR`, and **Solana Actions & Blinks** (`/api/actions/topup`).
 
 See [`docs/specs/2026-12-03-verifiable-inference-marketplace-design.md`](docs/specs/2026-12-03-verifiable-inference-marketplace-design.md) for the complete architecture and security invariants.
 
@@ -72,8 +72,8 @@ Build the release binary with `cargo build --release -p app-mcp` and add it to y
 ```json
 {
   "mcpServers": {
-    "solroute": {
-      "command": "/ABSOLUTE/PATH/TO/solroute-v1/target/release/app-mcp",
+    "sunroute": {
+      "command": "/ABSOLUTE/PATH/TO/sunroute/target/release/app-mcp",
       "env": {
         "SOLANA_CLUSTER": "devnet"
       }

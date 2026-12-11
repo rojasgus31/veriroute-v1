@@ -7,7 +7,7 @@ export interface ProviderRow {
 }
 
 export const fallbackProviders: ProviderRow[] = [
-  { provider_id: "seed_solroute_sandbox", name: "SolRoute Devnet Sandbox", trust_score: 100, canary_breached: false, ready: true },
+  { provider_id: "seed_sunroute_sandbox", name: "SunRoute Devnet Sandbox", trust_score: 100, canary_breached: false, ready: true },
   { provider_id: "seed_gemini_free", name: "Google Gemini Free Tier", trust_score: 98, canary_breached: false, ready: false },
   { provider_id: "seed_groq_free", name: "Groq LPU Inference", trust_score: 97, canary_breached: false, ready: false },
   { provider_id: "seed_openrouter_free", name: "OpenRouter Free Router", trust_score: 94, canary_breached: false, ready: false },

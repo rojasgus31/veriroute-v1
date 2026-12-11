@@ -30,7 +30,7 @@ fn ttl_cache_serves_cached_entries_and_expires_after_ttl() {
 
 #[tokio::test]
 async fn concurrent_reservations_allow_only_one_hold_when_balance_matches_single_request() {
-    let tmp_path = std::env::temp_dir().join(format!("solroute_race_{}.db", uuid::Uuid::new_v4()));
+    let tmp_path = std::env::temp_dir().join(format!("sunroute_race_{}.db", uuid::Uuid::new_v4()));
     let db_init = Database::open(&tmp_path).unwrap();
     db_init
         .insert_api_key(&ApiKeyRow {

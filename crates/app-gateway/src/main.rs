@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let brand = get_brand_config();
-    let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "solroute.db".to_string());
+    let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "sunroute.db".to_string());
     let db = Database::open(&db_path)?;
     seed_database(&db, &brand)?;
 

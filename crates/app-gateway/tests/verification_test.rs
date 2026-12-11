@@ -264,8 +264,8 @@ async fn sandbox_node_works_zero_keys_and_unauthenticated_external_probe_preserv
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
-                    "provider_id": "seed_solroute_sandbox",
-                    "model_slug": "solroute-demo-free"
+                    "provider_id": "seed_sunroute_sandbox",
+                    "model_slug": "sunroute-demo-free"
                 }))
                 .unwrap(),
             ))

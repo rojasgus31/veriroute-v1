@@ -11,7 +11,7 @@ export async function generateMetadata({
   const ogSvgPath = `/v1/receipts/${encodeURIComponent(id)}/og.svg`;
 
   return {
-    title: `Solana Audit Attestation ${id} — SolRoute`,
+    title: `Solana Audit Attestation ${id} — SunRoute`,
     description:
       "Cryptographically signed zero-retention canary and deterministic model fingerprint audit receipt on Solana.",
     openGraph: {

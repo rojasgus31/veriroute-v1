@@ -1,4 +1,4 @@
-# VeriRoute
+# SunRoute
 
 ## What it is
 An OpenAI-compatible API that sits in front of several AI model providers and checks them: does the provider keep prompts private, and is it serving the model it advertises? Checks are signed into shareable receipts.

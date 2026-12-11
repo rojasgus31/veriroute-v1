@@ -14,19 +14,25 @@ export function SiteHeader({ status }: { status?: GatewayStatus }) {
       <a className="brand" href="/">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path
-            d="M12 2.5 4.5 6v6.2c0 4.4 3 7.6 7.5 9.3 4.5-1.7 7.5-4.9 7.5-9.3V6L12 2.5Z"
-            stroke="var(--green)"
-            strokeWidth="1.6"
+            d="M4.85 12.88A7.2 7.2 0 0 1 12.88 4.85M19.15 11.12A7.2 7.2 0 0 1 11.12 19.15"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
           />
           <path
-            d="m8.6 11.9 2.4 2.4 4.5-4.7"
+            d="M5.5 18.5 18.5 5.5"
             stroke="var(--green)"
-            strokeWidth="1.6"
+            strokeWidth="2.1"
             strokeLinecap="round"
-            strokeLinejoin="round"
+          />
+          <path
+            d="M5.8 13.8 13.8 5.8M10.2 18.2 18.2 10.2"
+            stroke="var(--green)"
+            strokeWidth="1.8"
+            strokeLinecap="round"
           />
         </svg>
-        VeriRoute
+        SunRoute
       </a>
       <nav className="nav" aria-label="Main">
         <a href="/">Overview</a>

@@ -59,7 +59,7 @@ const VIEW_TITLES: Record<ViewKey, string> = {
   chat: "Verified Zero-Retention Chat",
   truth: "Shadow API Truth Board & Routing Telemetry",
   gpu: "Onboard External GPU Provider",
-  credits: "$CREDIT Vault & Developer MCP",
+  credits: "USDC Vault & Developer MCP",
 };
 
 export function TruthBoardClient() {
@@ -74,14 +74,14 @@ export function TruthBoardClient() {
   const [audits, setAudits] = useState<AuditEntry[]>([]);
   const [disclosures, setDisclosures] = useState<Disclosures | null>(null);
 
-  const [selectedModel, setSelectedModel] = useState<string>("solroute-demo-free");
+  const [selectedModel, setSelectedModel] = useState<string>("sunroute-demo-free");
   const [prompt, setPrompt] = useState<string>(
-    "Explain in 2 crisp sentences how SolRoute catches AI providers that secretly log user prompts."
+    "Explain in 2 crisp sentences how SunRoute catches AI providers that secretly log user prompts."
   );
   const [messages, setMessages] = useState<ChatItem[]>([
     {
       role: "assistant",
-      text: "Pick any Ready model above and send a prompt. Select solroute-demo-paid to watch real-time micro-USD settlement and TGE points accrue, or click + Live AI Keys on the left rail to paste a free Google AI Studio key for live Gemini 2.5 Flash responses.",
+      text: "Pick any Ready model above and send a prompt. Select sunroute-demo-paid to watch real-time micro-USD settlement and $SUNR points accrue, or click + Live AI Keys on the left rail to paste a free Google AI Studio key for live Gemini 2.5 Flash responses.",
     },
   ]);
   const [sending, setSending] = useState<boolean>(false);
@@ -193,7 +193,7 @@ export function TruthBoardClient() {
     if (!window.solana) {
       setBanner({
         kind: "warn",
-        text: "No Phantom or Solflare extension detected — your $0.5000 CREDIT Devnet session is already active.",
+        text: "No Phantom or Solflare extension detected — your $0.5000 USDC Devnet session is already active.",
       });
       return;
     }
@@ -235,7 +235,7 @@ export function TruthBoardClient() {
 
   async function runCanaryProbe(providerId: string, providerName: string) {
     const matching = models.find((m) => m.owned_by === providerId);
-    const slug = matching ? matching.id : "solroute-demo-free";
+    const slug = matching ? matching.id : "sunroute-demo-free";
     const res = await fetch("/v1/audits/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -311,7 +311,7 @@ export function TruthBoardClient() {
         return;
       }
       const answer = body.choices?.[0]?.message?.content || "(Empty response)";
-      const costStr = chargedMicros === 0 ? "$0.0000 Free" : `$${(chargedMicros / 1_000_000).toFixed(4)} CREDIT`;
+      const costStr = chargedMicros === 0 ? "$0.0000 Free" : `$${(chargedMicros / 1_000_000).toFixed(4)} USDC`;
       setMessages((prev) => [
         ...prev,
         {
@@ -381,9 +381,13 @@ export function TruthBoardClient() {
               borderBottom: "1px solid var(--border)",
             }}
           >
-            <a href="/" style={{ display: "inline-flex", alignItems: "center", gap: 10, color: "var(--text)", fontWeight: 600, fontSize: 16 }}>
-              <span style={{ width: 18, height: 18, borderRadius: "50%", border: "2.2px solid var(--emerald)", display: "inline-block" }} />
-              SolRoute
+            <a href="/" style={{ display: "inline-flex", alignItems: "center", gap: 9, color: "var(--text)", fontWeight: 600, fontSize: 16 }}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4.85 12.88A7.2 7.2 0 0 1 12.88 4.85M19.15 11.12A7.2 7.2 0 0 1 11.12 19.15" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+                <path d="M5.5 18.5 18.5 5.5" stroke="var(--emerald)" strokeWidth="2.1" strokeLinecap="round" />
+                <path d="M5.8 13.8 13.8 5.8M10.2 18.2 18.2 10.2" stroke="var(--emerald)" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+              SunRoute
             </a>
             <span style={{ fontFamily: "var(--mono)", fontSize: 11, padding: "2px 7px", borderRadius: 99, background: "var(--emerald-dim)", color: "var(--emerald)" }}>
               devnet
@@ -426,7 +430,7 @@ export function TruthBoardClient() {
 
         <div style={{ display: "grid", gap: 8, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
           <div style={{ background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px", fontFamily: "var(--mono)", fontSize: 12 }}>
-            <div style={{ color: "var(--emerald)", fontWeight: 600, fontSize: 14 }}>${balanceUsd.toFixed(4)} CREDIT</div>
+            <div style={{ color: "var(--emerald)", fontWeight: 600, fontSize: 14 }}>${balanceUsd.toFixed(4)} USDC</div>
             <span style={{ color: "var(--cyan)" }}>{pointsAccrued} PTS</span> · <a href="/" style={{ color: "var(--muted)" }}>Home</a>
           </div>
           <button
@@ -599,7 +603,7 @@ export function TruthBoardClient() {
                   <g transform={`translate(175, ${midY - 28})`}>
                     <rect width={105} height={56} rx={11} fill="#15181d" stroke="#00e599" />
                     <text x={12} y={23} fill="#00e599" fontFamily="monospace" fontSize={10}>ROUTER</text>
-                    <text x={12} y={40} fill="#f2f4f3" fontSize={12.5} fontWeight={600}>SolRoute</text>
+                    <text x={12} y={40} fill="#f2f4f3" fontSize={12.5} fontWeight={600}>SunRoute</text>
                   </g>
                   <g transform={`translate(745, ${midY - 26})`}>
                     <rect width={140} height={52} rx={10} fill="#111317" stroke="#38bdf8" />
@@ -682,7 +686,7 @@ export function TruthBoardClient() {
 
           {view === "credits" && (
             <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 16, padding: 24, maxWidth: 720 }}>
-              <h2 style={{ margin: "0 0 8px", fontSize: 20, fontWeight: 500 }}>$CREDIT Vault &amp; Developer MCP Key</h2>
+              <h2 style={{ margin: "0 0 8px", fontSize: 20, fontWeight: 500 }}>USDC Vault &amp; Developer MCP Key</h2>
               {disclosures && <p style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 18px" }}>{disclosures.credit_terms}</p>}
               <input readOnly value={apiKey} style={{ width: "100%", padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontFamily: "var(--mono)", fontSize: 13, marginBottom: 14 }} />
               <a href="/api/actions/topup" target="_blank" rel="noreferrer" style={{ display: "inline-block", padding: "9px 18px", borderRadius: 999, background: "var(--emerald)", color: "#06150f", fontWeight: 600, fontSize: 13.5 }}>

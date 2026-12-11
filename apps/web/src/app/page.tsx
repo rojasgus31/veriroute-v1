@@ -48,7 +48,7 @@ export default function HomePage() {
           {["top", ...panels.map((p) => p.id)].map((id) => (
             <span key={id} id={id} className="pointer-events-none absolute left-0 top-0" />
           ))}
-          <section className="hero relative h-full" data-enter="" aria-label="SolRoute map">
+          <section className="hero relative h-full" data-enter="" aria-label="SunRoute map">
             <div className="atlas-world h-full" data-dim={Boolean(panel)}>
               <Atlas tiles={tiles} inert={Boolean(panel)} />
             </div>

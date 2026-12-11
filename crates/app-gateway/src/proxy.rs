@@ -291,7 +291,7 @@ fn handle_builtin_sandbox_completion(body: &Value, is_stream: bool) -> UpstreamH
         .unwrap_or("Hello!");
 
     let reply_text = format!(
-        "Verified zero-retention response from SolRoute Devnet Sandbox:\n\nYour prompt (\"{}\") was routed through the highest-trust non-breached node with zero prompt logging. In production or with your Gemini/Groq key connected under 'Add Live AI Keys', this exact OpenAI-compatible request streams live frontier model tokens while settling compute usage in micro-USD on Solana.",
+        "Verified zero-retention response from SunRoute Devnet Sandbox:\n\nYour prompt (\"{}\") was routed through the highest-trust non-breached node with zero prompt logging. In production or with your Gemini/Groq key connected under 'Add Live AI Keys', this exact OpenAI-compatible request streams live frontier model tokens while settling compute usage in micro-USD on Solana.",
         user_prompt.chars().take(120).collect::<String>()
     );
 
@@ -443,7 +443,7 @@ impl AppState {
     }
 
     pub fn is_provider_ready(&self, provider_id: &str, is_seeded: bool) -> bool {
-        if provider_id == "seed_solroute_sandbox" || !is_seeded {
+        if provider_id == "seed_sunroute_sandbox" || !is_seeded {
             return true;
         }
         self.resolve_operator_key(provider_id).is_some()
@@ -469,7 +469,7 @@ impl AppState {
         body: &Value,
         is_stream: bool,
     ) -> Result<UpstreamHttpResponse, String> {
-        if provider_id == "seed_solroute_sandbox" {
+        if provider_id == "seed_sunroute_sandbox" {
             return Ok(handle_builtin_sandbox_completion(body, is_stream));
         }
         let secret = self.resolve_operator_key(provider_id);
@@ -1204,7 +1204,7 @@ async fn chat_completions_handler(
         let _ = settle_reservation(&db, &reservation_id, 0, fee_bps, now_unix_ts());
         if upstream_status == StatusCode::UNAUTHORIZED || upstream_status == StatusCode::FORBIDDEN {
             return Err(GatewayError::InvalidRequest(format!(
-                "{} needs its free API key connected first. Click 'Add Live AI Keys' at the top right (or pick 'solroute-demo-free' in the model dropdown to chat immediately with zero keys!).",
+                "{} needs its free API key connected first. Click 'Add Live AI Keys' at the top right (or pick 'sunroute-demo-free' in the model dropdown to chat immediately with zero keys!).",
                 route.provider_name
             )));
         }

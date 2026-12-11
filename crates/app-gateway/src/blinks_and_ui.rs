@@ -41,7 +41,7 @@ pub(crate) fn xml_escape(input: &str) -> String {
 }
 
 pub async fn favicon_svg_handler() -> Response {
-    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><rect width="24" height="24" rx="6" fill="#0B0C0E"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="#00E599" stroke-width="2.2"/></svg>"##;
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none"><rect width="24" height="24" rx="6" fill="#0B0D14"/><path d="M4.85 12.88A7.2 7.2 0 0 1 12.88 4.85M19.15 11.12A7.2 7.2 0 0 1 11.12 19.15" stroke="#EEF0F5" stroke-width="2.1" stroke-linecap="round"/><path d="M5.5 18.5 18.5 5.5" stroke="#00E599" stroke-width="2.1" stroke-linecap="round"/><path d="M5.8 13.8 13.8 5.8M10.2 18.2 18.2 10.2" stroke="#00E599" stroke-width="1.8" stroke-linecap="round"/></svg>"##;
     (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "image/svg+xml")],

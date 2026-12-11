@@ -44,10 +44,11 @@ fn now_unix_ts() -> i64 {
 
 impl McpServer {
     pub async fn new_with_demo_session(state: Arc<AppState>) -> Result<Self, McpError> {
-        let raw_key = std::env::var("SOLROUTE_API_KEY")
+        let raw_key = std::env::var("SUNROUTE_API_KEY")
+            .or_else(|_| std::env::var("SOLROUTE_API_KEY"))
             .ok()
             .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| format!("vr_mcp_{}", Uuid::new_v4().simple()));
+            .unwrap_or_else(|| format!("sr_mcp_{}", Uuid::new_v4().simple()));
         let key_id = format!("key_mcp_{}", Uuid::new_v4().simple());
 
         {

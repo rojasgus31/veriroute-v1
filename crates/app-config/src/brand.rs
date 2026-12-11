@@ -33,9 +33,9 @@ pub struct BrandConfig {
 impl Default for BrandConfig {
     fn default() -> Self {
         Self {
-            app_name: "SolRoute".to_string(),
-            main_token_symbol: "VERI".to_string(),
-            credit_token_symbol: "CREDIT".to_string(),
+            app_name: "SunRoute".to_string(),
+            main_token_symbol: "SUNR".to_string(),
+            credit_token_symbol: "USDC".to_string(),
             routing_fee_bps: 300,
             solana_cluster: Cluster::Devnet,
             free_tier_demo_mode: true,

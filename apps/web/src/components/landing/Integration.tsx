@@ -12,8 +12,8 @@ const snippets = {
     code: `import OpenAI from "openai";
 
 const client = new OpenAI({
-  baseURL: "https://<your-solroute-host>/v1",
-  apiKey: process.env.SOLROUTE_KEY,
+  baseURL: "https://<your-sunroute-host>/v1",
+  apiKey: process.env.SUNROUTE_KEY,
 });
 
 const reply = await client.chat.completions.create({
@@ -54,7 +54,7 @@ export function Integration() {
     <div className="grid grid-cols-[minmax(0,1fr)] gap-10">
       <div className="min-w-0">
         <p className="m-0 max-w-[30rem] text-[17px] leading-[1.6] text-[var(--ink-text-2)]">
-          Point your OpenAI code at SolRoute
+          Point your OpenAI code at SunRoute
         </p>
 
         <div role="tablist" aria-label="How to connect" className="mt-8 inline-flex rounded-[var(--radius-control)] border border-[var(--ink-hair-strong)] p-1">

@@ -11,13 +11,14 @@ const links = [
 ];
 
 const Wordmark = () => (
-  <a href="#top" aria-label="SolRoute, back to the map" className="flex items-center gap-2.5 text-[var(--ink-text)]">
-    <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-      <circle cx="11" cy="11" r="8" stroke="var(--ink-accent)" strokeWidth="2.5" />
-      <circle cx="11" cy="3" r="2.8" fill="var(--ink-text)" />
+  <a href="#top" aria-label="SunRoute, back to the map" className="flex items-center gap-2.5 text-[var(--ink-text)]">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M4.85 12.88A7.2 7.2 0 0 1 12.88 4.85M19.15 11.12A7.2 7.2 0 0 1 11.12 19.15" stroke="var(--ink-text)" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M5.5 18.5 18.5 5.5" stroke="var(--ink-accent)" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M5.8 13.8 13.8 5.8M10.2 18.2 18.2 10.2" stroke="var(--ink-accent)" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
     <span className="atlas-display text-[30px] leading-none">
-      <span className="font-sans text-[22px] font-semibold tracking-[-0.03em]">Sol</span>
+      <span className="font-sans text-[22px] font-semibold tracking-[-0.03em]">Sun</span>
       <em>Route</em>
     </span>
   </a>

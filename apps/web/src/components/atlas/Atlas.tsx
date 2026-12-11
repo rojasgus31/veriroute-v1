@@ -194,7 +194,7 @@ export function Atlas({ tiles, inert }: { tiles: Tile[]; inert: boolean }) {
       ref={stage}
       inert={inert}
       role="region"
-      aria-label="SolRoute map. Drag, scroll or use the arrow keys to look around."
+      aria-label="SunRoute map. Drag, scroll or use the arrow keys to look around."
       tabIndex={0}
       className="atlas relative h-full w-full touch-none overflow-hidden outline-none"
       onKeyDown={(e) => {
