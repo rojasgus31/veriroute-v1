@@ -1,0 +1,124 @@
+- generic [ref=f4e2]:
+  - generic [ref=f4e3]:
+    - navigation "Primary" [ref=f4e4]:
+      - button "Overview" [ref=f4e5]
+      - button "Savings" [active] [ref=f4e11]
+      - button "Trip" [ref=f4e15]
+      - button "Schedule" [ref=f4e18]
+      - button "Settings" [ref=f4e21]
+    - main [ref=f4e25]:
+      - generic [ref=f4e26]:
+        - generic [ref=f4e27]:
+          - heading "Savings" [level=1] [ref=f4e41]
+          - paragraph [ref=f4e29]: Month by month, from both jobs.
+        - generic [ref=f4e30]:
+          - generic [ref=f4e31]: Synced
+          - button "Switch to dark theme" [ref=f4e33]
+      - generic [ref=f4e42]:
+        - generic [ref=f4e43]:
+          - generic [ref=f4e45]:
+            - paragraph [ref=f4e46]: Total saved
+            - paragraph [ref=f4e47]: $50,067
+            - paragraph [ref=f4e48]: All months, cumulative
+          - generic [ref=f4e50]:
+            - paragraph [ref=f4e51]: Monthly goal
+            - paragraph [ref=f4e52]: $6,000
+            - paragraph [ref=f4e53]: Job 1 plus Job 2
+          - generic [ref=f4e55]:
+            - paragraph [ref=f4e56]: Months filled
+            - paragraph [ref=f4e57]: 8 of 8
+            - paragraph [ref=f4e58]: Through the trip
+        - generic [ref=f4e60]:
+          - heading "Savings by month" [level=2] [ref=f4e61]
+          - paragraph [ref=f4e62]: Enter what you actually saved. Saving never lowers a ticket's paid amount.
+        - generic [ref=f4e64]:
+          - generic [ref=f4e65]:
+            - generic [ref=f4e66]:
+              - paragraph [ref=f4e67]: Jan 2027
+              - paragraph [ref=f4e68]: $6,258
+            - generic [ref=f4e69]:
+              - generic [ref=f4e70]: Job 1 · USD
+              - spinbutton "Jan 2027 Job 1 savings in USD" [ref=f4e71]: "4000"
+            - generic [ref=f4e72]:
+              - generic [ref=f4e73]: Job 2 · CRC
+              - spinbutton "Jan 2027 Job 2 savings in colones" [ref=f4e74]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f4e75]:
+            - generic [ref=f4e76]:
+              - paragraph [ref=f4e77]: Feb 2027
+              - paragraph [ref=f4e78]: $6,258
+            - generic [ref=f4e79]:
+              - generic [ref=f4e80]: Job 1 · USD
+              - spinbutton "Feb 2027 Job 1 savings in USD" [ref=f4e81]: "4000"
+            - generic [ref=f4e82]:
+              - generic [ref=f4e83]: Job 2 · CRC
+              - spinbutton "Feb 2027 Job 2 savings in colones" [ref=f4e84]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f4e85]:
+            - generic [ref=f4e86]:
+              - paragraph [ref=f4e87]: Mar 2027
+              - paragraph [ref=f4e88]: $6,258
+            - generic [ref=f4e89]:
+              - generic [ref=f4e90]: Job 1 · USD
+              - spinbutton "Mar 2027 Job 1 savings in USD" [ref=f4e91]: "4000"
+            - generic [ref=f4e92]:
+              - generic [ref=f4e93]: Job 2 · CRC
+              - spinbutton "Mar 2027 Job 2 savings in colones" [ref=f4e94]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f4e95]:
+            - generic [ref=f4e96]:
+              - paragraph [ref=f4e97]: Apr 2027
+              - paragraph [ref=f4e98]: $6,258
+            - generic [ref=f4e99]:
+              - generic [ref=f4e100]: Job 1 · USD
+              - spinbutton "Apr 2027 Job 1 savings in USD" [ref=f4e101]: "4000"
+            - generic [ref=f4e102]:
+              - generic [ref=f4e103]: Job 2 · CRC
+              - spinbutton "Apr 2027 Job 2 savings in colones" [ref=f4e104]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f4e105]:
+            - generic [ref=f4e106]:
+              - paragraph [ref=f4e107]: May 2027
+              - paragraph [ref=f4e108]: $6,258
+            - generic [ref=f4e109]:
+              - generic [ref=f4e110]: Job 1 · USD
+              - spinbutton "May 2027 Job 1 savings in USD" [ref=f4e111]: "4000"
+            - generic [ref=f4e112]:
+              - generic [ref=f4e113]: Job 2 · CRC
+              - spinbutton "May 2027 Job 2 savings in colones" [ref=f4e114]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f4e115]:
+            - generic [ref=f4e116]:
+              - paragraph [ref=f4e117]: Jun 2027
+              - paragraph [ref=f4e118]: $6,258
+            - generic [ref=f4e119]:
+              - generic [ref=f4e120]: Job 1 · USD
+              - spinbutton "Jun 2027 Job 1 savings in USD" [ref=f4e121]: "4000"
+            - generic [ref=f4e122]:
+              - generic [ref=f4e123]: Job 2 · CRC
+              - spinbutton "Jun 2027 Job 2 savings in colones" [ref=f4e124]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f4e125]:
+            - generic [ref=f4e126]:
+              - paragraph [ref=f4e127]: Jul 2027
+              - paragraph [ref=f4e128]: $6,258
+            - generic [ref=f4e129]:
+              - generic [ref=f4e130]: Job 1 · USD
+              - spinbutton "Jul 2027 Job 1 savings in USD" [ref=f4e131]: "4000"
+            - generic [ref=f4e132]:
+              - generic [ref=f4e133]: Job 2 · CRC
+              - spinbutton "Jul 2027 Job 2 savings in colones" [ref=f4e134]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f4e135]:
+            - generic [ref=f4e136]:
+              - paragraph [ref=f4e137]: Aug 2027
+              - paragraph [ref=f4e138]: $6,258
+            - generic [ref=f4e139]:
+              - generic [ref=f4e140]: Job 1 · USD
+              - spinbutton "Aug 2027 Job 1 savings in USD" [ref=f4e141]: "4000"
+            - generic [ref=f4e142]:
+              - generic [ref=f4e143]: Job 2 · CRC
+              - spinbutton "Aug 2027 Job 2 savings in colones" [ref=f4e144]: "1000000"
+            - button "Save" [disabled]
+        - paragraph [ref=f4e145]: Job 2 is converted at 442.79 CRC per USD, checked daily. Months run through the trip because it is paid vacation.
+  - region "Notifications alt+T"

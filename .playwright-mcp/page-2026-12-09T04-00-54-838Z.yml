@@ -1,0 +1,124 @@
+- generic [ref=f11e2]:
+  - generic [ref=f11e3]:
+    - navigation "Primary" [ref=f11e4]:
+      - button "Overview" [ref=f11e5]
+      - button "Savings" [active] [ref=f11e11]
+      - button "Trip" [ref=f11e15]
+      - button "Schedule" [ref=f11e18]
+      - button "Settings" [ref=f11e21]
+    - main [ref=f11e25]:
+      - generic [ref=f11e26]:
+        - generic [ref=f11e27]:
+          - heading "Savings" [level=1] [ref=f11e41]
+          - paragraph [ref=f11e29]: Month by month, from both jobs.
+        - generic [ref=f11e30]:
+          - generic [ref=f11e31]: Synced
+          - button "Switch to light theme" [ref=f11e33]
+      - generic [ref=f11e42]:
+        - generic [ref=f11e43]:
+          - generic [ref=f11e45]:
+            - paragraph [ref=f11e46]: Total saved
+            - paragraph [ref=f11e47]: $50,067
+            - paragraph [ref=f11e48]: All months, cumulative
+          - generic [ref=f11e50]:
+            - paragraph [ref=f11e51]: Monthly goal
+            - paragraph [ref=f11e52]: $6,000
+            - paragraph [ref=f11e53]: Job 1 plus Job 2
+          - generic [ref=f11e55]:
+            - paragraph [ref=f11e56]: Months filled
+            - paragraph [ref=f11e57]: 8 of 8
+            - paragraph [ref=f11e58]: Through the trip
+        - generic [ref=f11e60]:
+          - heading "Savings by month" [level=2] [ref=f11e61]
+          - paragraph [ref=f11e62]: Enter what you actually saved. Saving never lowers a ticket's paid amount.
+        - generic [ref=f11e64]:
+          - generic [ref=f11e65]:
+            - generic [ref=f11e66]:
+              - paragraph [ref=f11e67]: Jan 2027
+              - paragraph [ref=f11e68]: $6,258
+            - generic [ref=f11e69]:
+              - generic [ref=f11e70]: Job 1 · USD
+              - spinbutton "Jan 2027 Job 1 savings in USD" [ref=f11e71]: "4000"
+            - generic [ref=f11e72]:
+              - generic [ref=f11e73]: Job 2 · CRC
+              - spinbutton "Jan 2027 Job 2 savings in colones" [ref=f11e74]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f11e75]:
+            - generic [ref=f11e76]:
+              - paragraph [ref=f11e77]: Feb 2027
+              - paragraph [ref=f11e78]: $6,258
+            - generic [ref=f11e79]:
+              - generic [ref=f11e80]: Job 1 · USD
+              - spinbutton "Feb 2027 Job 1 savings in USD" [ref=f11e81]: "4000"
+            - generic [ref=f11e82]:
+              - generic [ref=f11e83]: Job 2 · CRC
+              - spinbutton "Feb 2027 Job 2 savings in colones" [ref=f11e84]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f11e85]:
+            - generic [ref=f11e86]:
+              - paragraph [ref=f11e87]: Mar 2027
+              - paragraph [ref=f11e88]: $6,258
+            - generic [ref=f11e89]:
+              - generic [ref=f11e90]: Job 1 · USD
+              - spinbutton "Mar 2027 Job 1 savings in USD" [ref=f11e91]: "4000"
+            - generic [ref=f11e92]:
+              - generic [ref=f11e93]: Job 2 · CRC
+              - spinbutton "Mar 2027 Job 2 savings in colones" [ref=f11e94]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f11e95]:
+            - generic [ref=f11e96]:
+              - paragraph [ref=f11e97]: Apr 2027
+              - paragraph [ref=f11e98]: $6,258
+            - generic [ref=f11e99]:
+              - generic [ref=f11e100]: Job 1 · USD
+              - spinbutton "Apr 2027 Job 1 savings in USD" [ref=f11e101]: "4000"
+            - generic [ref=f11e102]:
+              - generic [ref=f11e103]: Job 2 · CRC
+              - spinbutton "Apr 2027 Job 2 savings in colones" [ref=f11e104]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f11e105]:
+            - generic [ref=f11e106]:
+              - paragraph [ref=f11e107]: May 2027
+              - paragraph [ref=f11e108]: $6,258
+            - generic [ref=f11e109]:
+              - generic [ref=f11e110]: Job 1 · USD
+              - spinbutton "May 2027 Job 1 savings in USD" [ref=f11e111]: "4000"
+            - generic [ref=f11e112]:
+              - generic [ref=f11e113]: Job 2 · CRC
+              - spinbutton "May 2027 Job 2 savings in colones" [ref=f11e114]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f11e115]:
+            - generic [ref=f11e116]:
+              - paragraph [ref=f11e117]: Jun 2027
+              - paragraph [ref=f11e118]: $6,258
+            - generic [ref=f11e119]:
+              - generic [ref=f11e120]: Job 1 · USD
+              - spinbutton "Jun 2027 Job 1 savings in USD" [ref=f11e121]: "4000"
+            - generic [ref=f11e122]:
+              - generic [ref=f11e123]: Job 2 · CRC
+              - spinbutton "Jun 2027 Job 2 savings in colones" [ref=f11e124]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f11e125]:
+            - generic [ref=f11e126]:
+              - paragraph [ref=f11e127]: Jul 2027
+              - paragraph [ref=f11e128]: $6,258
+            - generic [ref=f11e129]:
+              - generic [ref=f11e130]: Job 1 · USD
+              - spinbutton "Jul 2027 Job 1 savings in USD" [ref=f11e131]: "4000"
+            - generic [ref=f11e132]:
+              - generic [ref=f11e133]: Job 2 · CRC
+              - spinbutton "Jul 2027 Job 2 savings in colones" [ref=f11e134]: "1000000"
+            - button "Save" [disabled]
+          - generic [ref=f11e135]:
+            - generic [ref=f11e136]:
+              - paragraph [ref=f11e137]: Aug 2027
+              - paragraph [ref=f11e138]: $6,258
+            - generic [ref=f11e139]:
+              - generic [ref=f11e140]: Job 1 · USD
+              - spinbutton "Aug 2027 Job 1 savings in USD" [ref=f11e141]: "4000"
+            - generic [ref=f11e142]:
+              - generic [ref=f11e143]: Job 2 · CRC
+              - spinbutton "Aug 2027 Job 2 savings in colones" [ref=f11e144]: "1000000"
+            - button "Save" [disabled]
+        - paragraph [ref=f11e145]: Job 2 is converted at 442.79 CRC per USD, checked daily. Months run through the trip because it is paid vacation.
+  - region "Notifications alt+T"

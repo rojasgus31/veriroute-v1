@@ -16,8 +16,6 @@ export interface Tile {
   d?: [number, number, number, number];
   m?: [number, number, number, number];
   node: ReactNode;
-  /** A repeat that only fills the world; hidden from assistive tech. */
-  copy?: boolean;
 }
 
 const NARROW = 900;
@@ -49,8 +47,6 @@ export function Atlas({ tiles, inert }: { tiles: Tile[]; inert: boolean }) {
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const nodes = useRef(new Map<string, HTMLDivElement>());
-  const readX = useRef<HTMLSpanElement>(null);
-  const readY = useRef<HTMLSpanElement>(null);
   const target = useRef({ x: 0, y: 0 });
   const pos = useRef({ x: 0, y: 0 });
   const frame = useRef(0);
@@ -133,9 +129,6 @@ export function Atlas({ tiles, inert }: { tiles: Tile[]; inert: boolean }) {
       }
       node.style.transform = quadMatrix(tw, th, quad);
     }
-
-    if (readX.current) readX.current.textContent = `x ${ox.toFixed(2)}`;
-    if (readY.current) readY.current.textContent = `y ${oy.toFixed(2)}`;
   }, [tiles]);
 
   const tick = useCallback(() => {
@@ -251,12 +244,10 @@ export function Atlas({ tiles, inert }: { tiles: Tile[]; inert: boolean }) {
             if (el) nodes.current.set(t.id, el);
             else nodes.current.delete(t.id);
           }}
-          aria-hidden={t.copy || undefined}
           onFocus={(e) => {
             if (e.target.matches(":focus-visible")) reveal(t);
           }}
           className="atlas-tile"
-          data-copy={t.copy || undefined}
           data-tile={t.id}
           style={{ animationDelay: `${(tiles.indexOf(t) % 8) * 60}ms` }}
         >
@@ -266,12 +257,6 @@ export function Atlas({ tiles, inert }: { tiles: Tile[]; inert: boolean }) {
 
       <div aria-hidden="true" className="atlas-fade pointer-events-none absolute inset-0" />
 
-      <p aria-hidden="true" className="pointer-events-none absolute left-4 top-3 hidden rounded-md bg-[var(--ink-page)] px-2 py-1 font-mono text-[12px] tabular-nums text-[var(--ink-text-2)] md:block">
-        <span ref={readX}>x 0.00</span>
-      </p>
-      <p aria-hidden="true" className="pointer-events-none absolute right-4 top-3 hidden rounded-md bg-[var(--ink-page)] px-2 py-1 font-mono text-[12px] tabular-nums text-[var(--ink-text-2)] md:block">
-        <span ref={readY}>y 0.00</span>
-      </p>
     </div>
   );
 }

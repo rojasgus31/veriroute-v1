@@ -1,0 +1,16 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - main [ref=e4]:
+      - generic [ref=e5]:
+        - generic [ref=e6]:
+          - heading "Eurosummer" [level=1] [ref=e7]
+          - paragraph [ref=e8]: What you have saved and what the trip will cost.
+        - generic [ref=e9]: Loading
+    - navigation [ref=e19]:
+      - generic [ref=e20]:
+        - button "Overview" [ref=e21]
+        - button "Savings" [ref=e27]
+        - button "Trip" [ref=e31]
+        - button "Schedule" [ref=e34]
+        - button "Settings" [ref=e37]
+  - region "Notifications alt+T"

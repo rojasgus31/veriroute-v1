@@ -1,0 +1,2400 @@
+diff --git a/.env.example b/.env.example
+index 0524e90..8e2db8e 100644
+--- a/.env.example
++++ b/.env.example
+@@ -11,3 +11,12 @@ ROUTING_FEE_BPS=300
+ 
+ # $0 Local SQLite by default (swap to libsql://... for Turso Free Tier in cloud)
+ DATABASE_URL=file:./local.db
++
++# Upstream provider keys. One is enough. Without one, inference returns a 502 that
++# names the missing key, and provider checks report that they could not run.
++OPENROUTER_API_KEY=
++GROQ_API_KEY=
++GEMINI_API_KEY=
++
++# Port for the Rust gateway (the Next.js dev server stays on 3000)
++GATEWAY_PORT=8080
+diff --git a/.gitignore b/.gitignore
+index 4d18d79..41bacbc 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -10,3 +10,4 @@
+ node_modules/
+ .next/
+ out/
++*.tsbuildinfo
+diff --git a/VeriRoute/VeriRoute/crates/app-gateway/src/main.rs b/VeriRoute/VeriRoute/crates/app-gateway/src/main.rs
+deleted file mode 100644
+index f9f9e1c..0000000
+--- a/VeriRoute/VeriRoute/crates/app-gateway/src/main.rs
++++ /dev/null
+@@ -1,12 +0,0 @@
+-use axum::{routing::get, Router};
+-use std::net::SocketAddr;
+-
+-#[tokio::main]
+-async fn main() {
+-    let app = Router::new().route("/", get(|| async { "VeriRoute V1 Shadow API Truth Board" }));
+-
+-    let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
+-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+-    println!("VeriRoute Gateway running on http://127.0.0.1:3000");
+-    axum::serve(listener, app).await.unwrap();
+-}
+diff --git a/VeriRoute/VeriRoute/local.db b/VeriRoute/VeriRoute/local.db
+deleted file mode 100644
+index b0ec2e9..0000000
+Binary files a/VeriRoute/VeriRoute/local.db and /dev/null differ
+diff --git a/VeriRoute/VeriRoute/local.db-shm b/VeriRoute/VeriRoute/local.db-shm
+deleted file mode 100644
+index f86cde4..0000000
+Binary files a/VeriRoute/VeriRoute/local.db-shm and /dev/null differ
+diff --git a/VeriRoute/VeriRoute/local.db-wal b/VeriRoute/VeriRoute/local.db-wal
+deleted file mode 100644
+index f2f3f22..0000000
+Binary files a/VeriRoute/VeriRoute/local.db-wal and /dev/null differ
+diff --git a/VeriRoute/local.db-shm b/VeriRoute/local.db-shm
+index fb5f354..f86cde4 100644
+Binary files a/VeriRoute/local.db-shm and b/VeriRoute/local.db-shm differ
+diff --git a/VeriRoute/local.db-wal b/VeriRoute/local.db-wal
+index 60e3df4..f2f3f22 100644
+Binary files a/VeriRoute/local.db-wal and b/VeriRoute/local.db-wal differ
+diff --git a/apps/web/src/app/dashboard/page.tsx b/apps/web/src/app/dashboard/page.tsx
+index e08f3b1..9473676 100644
+--- a/apps/web/src/app/dashboard/page.tsx
++++ b/apps/web/src/app/dashboard/page.tsx
+@@ -1,31 +1,146 @@
+-'use client';
++"use client";
++
++import { useEffect, useState } from "react";
++
++import { SiteHeader } from "@/components/SiteHeader";
++
++const KEY_STORAGE = "vr_api_key";
++const BALANCE_STORAGE = "vr_api_balance_micros";
+ 
+ export default function Page() {
+-    return (
+-        <main style={{ padding: 40, fontFamily: 'sans-serif', background: '#090d16', color: '#ffffff', minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+-            <div style={{ maxWidth: 800, width: '100%', background: '#111827', padding: 40, borderRadius: 12, border: '1px solid #1f2937', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.3)' }}>
+-                <h1 style={{ fontSize: 32, fontWeight: 'bold', marginBottom: 12, color: '#34d399' }}>$CREDIT & TGE Dashboard</h1>
+-                <p style={{ fontSize: 16, color: '#9ca3af', marginBottom: 24 }}>
+-                    Manage your $CREDIT balance, burn tokens on Solana, and track TGE points accrual from verifiable inferences.
+-                </p>
+-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
+-                    <div style={{ background: '#1f2937', padding: 20, borderRadius: 8 }}>
+-                        <h3 style={{ fontSize: 18, fontWeight: '600', marginBottom: 8, color: '#60a5fa' }}>Wallet $CREDIT Balance</h3>
+-                        <p style={{ fontSize: 24, fontWeight: 'bold', color: '#ffffff' }}>10.00 $CREDIT</p>
+-                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>Non-transferable compute credit ($10.00 USD peg)</p>
+-                    </div>
+-                    <div style={{ background: '#1f2937', padding: 20, borderRadius: 8 }}>
+-                        <h3 style={{ fontSize: 18, fontWeight: '600', marginBottom: 8, color: '#f43f5e' }}>TGE Points Accrued</h3>
+-                        <p style={{ fontSize: 24, fontWeight: 'bold', color: '#ffffff' }}>1,450 Points</p>
+-                        <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>Earned via settled inferences</p>
+-                    </div>
++  const [apiKey, setApiKey] = useState("");
++  const [balanceMicros, setBalanceMicros] = useState(0);
++  const [origin, setOrigin] = useState("");
++  const [copied, setCopied] = useState(false);
++
++  useEffect(() => {
++    setApiKey(sessionStorage.getItem(KEY_STORAGE) || "");
++    const stored = Number(sessionStorage.getItem(BALANCE_STORAGE));
++    if (Number.isFinite(stored)) setBalanceMicros(stored);
++    setOrigin(window.location.origin);
++  }, []);
++
++  const topupUrl = `${origin || "http://localhost:3000"}/api/actions/topup?amount=10`;
++
++  async function copyTopup() {
++    try {
++      await navigator.clipboard.writeText(topupUrl);
++      setCopied(true);
++      setTimeout(() => setCopied(false), 1600);
++    } catch {
++      /* Clipboard can be blocked; the URL is visible and selectable. */
++    }
++  }
++
++  return (
++    <main className="wrap">
++      <SiteHeader />
++
++      <section className="intro">
++        <h1>Credits</h1>
++        <p>
++          Inference is paid per request. Free models cost nothing. Paid models
++          are billed per token, and a failed request is refunded in full.
++        </p>
++      </section>
++
++      <div className="layout">
++        <div className="stack">
++          <section className="card">
++            <h2>Your balance</h2>
++            {apiKey ? (
++              <>
++                <div className="field" style={{ marginTop: 12 }}>
++                  <span className="label">Available</span>
++                  <p style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>
++                    ${(balanceMicros / 1_000_000).toFixed(2)}
++                  </p>
+                 </div>
+-                <div>
+-                    <a href="/" style={{ background: '#374151', color: '#ffffff', padding: '12px 24px', borderRadius: 6, fontWeight: '600', textDecoration: 'none', display: 'inline-block' }}>
+-                        Back to Truth Board
+-                    </a>
++                <div className="field">
++                  <span className="label">Key</span>
++                  <p
++                    style={{
++                      margin: 0,
++                      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
++                      fontSize: 13,
++                      wordBreak: "break-all",
++                      color: "var(--text-2)",
++                    }}
++                  >
++                    {apiKey}
++                  </p>
+                 </div>
++                <p className="hint">
++                  This is the balance the gateway issued with the key. Each
++                  request settles against it, so the live balance can be lower.
++                </p>
++              </>
++            ) : (
++              <div className="empty">
++                <b>No key in this tab</b>
++                Keys live in the tab that created them.{" "}
++                <a href="/">Get a free key on the overview page</a>, then come
++                back.
++              </div>
++            )}
++          </section>
++
++          <section className="card">
++            <h2>How billing works</h2>
++            <ul className="checklist">
++              <li>
++                <b>Free models cost $0.00</b>
++                <span>
++                  The demo catalog is free. Requests still run through the full
++                  verification path.
++                </span>
++              </li>
++              <li>
++                <b>Paid models bill per token</b>
++                <span>
++                  The price shown next to each model is per million tokens. The
++                  gateway holds the estimate, then settles the real cost.
++                </span>
++              </li>
++              <li>
++                <b>Failures are refunded</b>
++                <span>
++                  A provider error returns a 502 and the held amount goes back to
++                  your balance.
++                </span>
++              </li>
++            </ul>
++          </section>
++        </div>
++
++        <div className="stack">
++          <section className="card">
++            <h2>Add credits</h2>
++            <p className="sub">
++              Top-up is a Solana Blink: a signed transaction request any
++              compatible wallet can open.
++            </p>
++            <div className="snippet">
++              <pre>{topupUrl}</pre>
++              <button className="btn btn-sm" onClick={() => void copyTopup()}>
++                {copied ? "Copied" : "Copy"}
++              </button>
+             </div>
+-        </main>
+-    );
++            <p className="hint">
++              Open the link in a Blink-compatible Solana wallet. 1 CREDIT is
++              $1.00 of inference credit and cannot be withdrawn.
++            </p>
++          </section>
++
++          <section className="card">
++            <h2>Need more test credit?</h2>
++            <p className="sub" style={{ marginBottom: 0 }}>
++              Demo mode issues $0.50 with every key. Create another key on the
++              overview page when this one runs out.
++            </p>
++          </section>
++        </div>
++      </div>
++    </main>
++  );
+ }
+diff --git a/apps/web/src/app/globals.css b/apps/web/src/app/globals.css
+index 05c5c3a..0b70dc6 100644
+--- a/apps/web/src/app/globals.css
++++ b/apps/web/src/app/globals.css
+@@ -1,12 +1,23 @@
+ :root {
+-  --bg: #070b14;
+-  --panel: #0f172a;
+-  --border: #1e293b;
+-  --text: #f8fafc;
+-  --muted: #94a3b8;
++  --bg: #060a12;
++  --surface: #0c1322;
++  --surface-2: #111a2d;
++  --line: #1d2942;
++  --line-soft: #151f33;
++  --text: #f1f5ff;
++  --text-2: #b9c5dd;
++  --text-3: #8b9ab8;
+   --green: #14f195;
+-  --purple: #9945ff;
+-  --red: #ff4d6d;
++  --green-ink: #04130c;
++  --purple: #a06bff;
++  --red: #ff647f;
++  --amber: #ffb86b;
++  --radius: 14px;
++  --radius-sm: 9px;
++  --panel: var(--surface);
++  --border: var(--line);
++  --muted: var(--text-3);
++  color-scheme: dark;
+ }
+ 
+ * {
+@@ -17,13 +28,668 @@ html,
+ body {
+   margin: 0;
+   padding: 0;
+-  background-color: var(--bg);
++  background: var(--bg);
+   color: var(--text);
+-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
++  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto,
++    sans-serif;
++  font-size: 16px;
++  line-height: 1.55;
+   min-height: 100vh;
++  -webkit-font-smoothing: antialiased;
++}
++
++::selection {
++  background: color-mix(in srgb, var(--green) 30%, transparent);
++  color: var(--text);
+ }
+ 
+ a {
+   color: var(--green);
+   text-decoration: none;
++  text-underline-offset: 3px;
++}
++
++a:hover {
++  text-decoration: underline;
++}
++
++:focus-visible {
++  outline: 2px solid var(--green);
++  outline-offset: 2px;
++  border-radius: 4px;
++}
++
++code,
++pre {
++  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
++}
++
++::-webkit-scrollbar {
++  width: 10px;
++  height: 10px;
++}
++
++::-webkit-scrollbar-thumb {
++  background: var(--line);
++  border-radius: 8px;
++}
++
++::-webkit-scrollbar-track {
++  background: transparent;
++}
++
++.wrap {
++  max-width: 1120px;
++  margin: 0 auto;
++  padding: 26px 20px 72px;
++}
++
++/* Top bar */
++.topbar {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: 16px;
++  padding-bottom: 18px;
++  border-bottom: 1px solid var(--line-soft);
++}
++
++.brand {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  color: var(--text);
++  font-weight: 700;
++  font-size: 17px;
++  letter-spacing: -0.01em;
++}
++
++.brand:hover {
++  text-decoration: none;
++}
++
++.brand svg {
++  display: block;
++}
++
++.nav {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++  flex-wrap: wrap;
++}
++
++.nav a {
++  color: var(--text-2);
++  font-size: 14px;
++  padding: 6px 10px;
++  border-radius: var(--radius-sm);
++}
++
++.nav a:hover {
++  color: var(--text);
++  background: var(--surface-2);
++  text-decoration: none;
++}
++
++.status {
++  display: inline-flex;
++  align-items: center;
++  gap: 7px;
++  font-size: 13px;
++  color: var(--text-2);
++  padding: 5px 10px;
++  border: 1px solid var(--line);
++  border-radius: 999px;
++}
++
++.status-dot {
++  width: 7px;
++  height: 7px;
++  border-radius: 50%;
++  background: var(--text-3);
++}
++
++.status.live .status-dot {
++  background: var(--green);
++}
++
++.status.offline .status-dot {
++  background: var(--red);
++}
++
++/* Intro */
++.intro {
++  padding: 48px 0 34px;
++  max-width: 720px;
++  animation: rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
++}
++
++.intro h1 {
++  margin: 0 0 14px;
++  font-size: clamp(28px, 4.4vw, 40px);
++  line-height: 1.1;
++  letter-spacing: -0.02em;
++  font-weight: 700;
++  text-wrap: balance;
++}
++
++.intro p {
++  margin: 0;
++  font-size: 17px;
++  color: var(--text-2);
++  max-width: 64ch;
++}
++
++.steps {
++  display: grid;
++  grid-template-columns: repeat(3, 1fr);
++  gap: 18px;
++  margin: 0 0 34px;
++  padding: 0;
++  list-style: none;
++}
++
++.steps li {
++  padding-left: 16px;
++  border-left: 2px solid var(--line);
++}
++
++.steps b {
++  display: block;
++  font-size: 14px;
++  margin-bottom: 2px;
++}
++
++.steps span {
++  font-size: 13.5px;
++  color: var(--text-3);
++}
++
++/* Layout */
++.layout {
++  display: grid;
++  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
++  gap: 20px;
++  align-items: start;
++}
++
++.stack {
++  display: grid;
++  gap: 20px;
++}
++
++.card {
++  background: var(--surface);
++  border: 1px solid var(--line);
++  border-radius: var(--radius);
++  padding: 22px;
++}
++
++.card h2 {
++  margin: 0 0 4px;
++  font-size: 17px;
++  letter-spacing: -0.01em;
++}
++
++.card .sub {
++  margin: 0 0 18px;
++  font-size: 13.5px;
++  color: var(--text-3);
++}
++
++.card-head {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 12px;
++  flex-wrap: wrap;
++}
++
++.muted {
++  color: var(--text-3);
++  font-size: 13.5px;
++}
++
++.hint {
++  margin: 10px 0 0;
++  font-size: 12.5px;
++  color: var(--text-3);
++}
++
++/* Controls */
++.btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 8px;
++  padding: 9px 15px;
++  border-radius: var(--radius-sm);
++  border: 1px solid var(--line);
++  background: var(--surface-2);
++  color: var(--text);
++  font: inherit;
++  font-size: 14px;
++  font-weight: 600;
++  cursor: pointer;
++  transition: background 0.15s ease, border-color 0.15s ease;
++}
++
++.btn:hover:not(:disabled) {
++  border-color: #2b3b5e;
++}
++
++.btn:disabled {
++  opacity: 0.55;
++  cursor: not-allowed;
++}
++
++.btn-primary {
++  background: var(--green);
++  border-color: var(--green);
++  color: var(--green-ink);
++}
++
++.btn-primary:hover:not(:disabled) {
++  background: #3df7ae;
++  border-color: #3df7ae;
++}
++
++.btn-sm {
++  padding: 6px 11px;
++  font-size: 13px;
++}
++
++.btn-danger {
++  background: transparent;
++  border-color: color-mix(in srgb, var(--red) 55%, var(--line));
++  color: var(--red);
++}
++
++.btn-danger:hover:not(:disabled) {
++  background: color-mix(in srgb, var(--red) 12%, transparent);
++}
++
++.field {
++  margin-bottom: 14px;
++}
++
++.label {
++  display: block;
++  font-size: 12.5px;
++  font-weight: 600;
++  color: var(--text-2);
++  margin-bottom: 6px;
++}
++
++.input,
++.select,
++.textarea {
++  width: 100%;
++  padding: 10px 12px;
++  border-radius: var(--radius-sm);
++  border: 1px solid var(--line);
++  background: #080e19;
++  color: var(--text);
++  font: inherit;
++  font-size: 14px;
++}
++
++.input::placeholder,
++.textarea::placeholder {
++  color: var(--text-3);
++}
++
++.input:focus,
++.select:focus,
++.textarea:focus {
++  outline: none;
++  border-color: var(--green);
++  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 15%, transparent);
++}
++
++.textarea {
++  resize: vertical;
++  min-height: 84px;
++}
++
++.row {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  flex-wrap: wrap;
++}
++
++/* Result */
++.result {
++  margin-top: 18px;
++  padding: 16px;
++  border: 1px solid var(--line);
++  border-radius: var(--radius-sm);
++  background: #080e19;
++  animation: rise 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
++}
++
++.result h3 {
++  margin: 0 0 8px;
++  font-size: 12.5px;
++  font-weight: 600;
++  color: var(--text-3);
++  text-transform: uppercase;
++  letter-spacing: 0.06em;
++}
++
++.answer {
++  margin: 0 0 14px;
++  white-space: pre-wrap;
++  font-size: 14.5px;
++  line-height: 1.6;
++}
++
++.facts {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++  margin: 0;
++  padding: 0;
++  list-style: none;
++}
++
++.fact {
++  padding: 5px 10px;
++  border-radius: 999px;
++  border: 1px solid var(--line);
++  font-size: 12.5px;
++  color: var(--text-2);
++}
++
++.fact b {
++  color: var(--text);
++  font-variant-numeric: tabular-nums;
++  font-weight: 600;
++}
++
++.raw {
++  margin: 14px 0 0;
++  padding: 12px;
++  max-height: 260px;
++  overflow: auto;
++  background: #05090f;
++  border: 1px solid var(--line-soft);
++  border-radius: var(--radius-sm);
++  font-size: 12px;
++  line-height: 1.55;
++  color: var(--text-2);
++  white-space: pre-wrap;
++  word-break: break-word;
++}
++
++/* Code snippet */
++.snippet {
++  position: relative;
++  margin: 14px 0 0;
++}
++
++.snippet pre {
++  margin: 0;
++  padding: 12px 14px;
++  overflow-x: auto;
++  background: #05090f;
++  border: 1px solid var(--line-soft);
++  border-radius: var(--radius-sm);
++  font-size: 12px;
++  line-height: 1.6;
++  color: var(--text-2);
++}
++
++.snippet .btn {
++  position: absolute;
++  top: 8px;
++  right: 8px;
++}
++
++/* Table */
++.table-wrap {
++  overflow-x: auto;
++  margin-top: 14px;
++}
++
++table {
++  width: 100%;
++  border-collapse: collapse;
++  font-size: 13.5px;
++}
++
++th {
++  text-align: left;
++  font-size: 12px;
++  font-weight: 600;
++  color: var(--text-3);
++  text-transform: uppercase;
++  letter-spacing: 0.05em;
++  padding: 8px 10px;
++  border-bottom: 1px solid var(--line);
++}
++
++td {
++  padding: 12px 10px;
++  border-bottom: 1px solid var(--line-soft);
++  vertical-align: middle;
++}
++
++tr:last-child td {
++  border-bottom: none;
++}
++
++.provider-name {
++  font-weight: 600;
++}
++
++.provider-id {
++  display: block;
++  font-size: 11.5px;
++  color: var(--text-3);
++  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
++}
++
++.trust {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  font-variant-numeric: tabular-nums;
++  font-weight: 600;
++}
++
++.trust-bar {
++  width: 54px;
++  height: 4px;
++  border-radius: 4px;
++  background: var(--line);
++  overflow: hidden;
++}
++
++.trust-fill {
++  display: block;
++  height: 100%;
++  background: var(--green);
++}
++
++.pill {
++  display: inline-block;
++  padding: 3px 9px;
++  border-radius: 999px;
++  font-size: 12px;
++  font-weight: 600;
++  white-space: nowrap;
++}
++
++.pill.ok {
++  color: var(--green);
++  background: color-mix(in srgb, var(--green) 12%, transparent);
++}
++
++.pill.bad {
++  color: var(--red);
++  background: color-mix(in srgb, var(--red) 14%, transparent);
++}
++
++.pill.pending {
++  color: var(--amber);
++  background: color-mix(in srgb, var(--amber) 12%, transparent);
++}
++
++/* Audit list */
++.audit {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  flex-wrap: wrap;
++  padding: 12px 0;
++  border-top: 1px solid var(--line-soft);
++  font-size: 13.5px;
++}
++
++.audit:first-of-type {
++  border-top: none;
++}
++
++.audit-main b {
++  font-weight: 600;
++}
++
++.audit-meta {
++  display: flex;
++  gap: 6px;
++  flex-wrap: wrap;
++}
++
++/* Detail list */
++.checklist {
++  list-style: none;
++  margin: 14px 0 0;
++  padding: 0;
++  display: grid;
++  gap: 14px;
++}
++
++.checklist li {
++  border-top: 1px solid var(--line-soft);
++  padding-top: 12px;
++}
++
++.checklist li:first-child {
++  border-top: none;
++  padding-top: 0;
++}
++
++.checklist b {
++  display: block;
++  font-size: 14px;
++}
++
++.checklist span {
++  font-size: 13.5px;
++  color: var(--text-3);
++}
++
++.visually-hidden {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  overflow: hidden;
++  clip: rect(0 0 0 0);
++  white-space: nowrap;
++}
++
++/* Banners and empty states */
++.banner {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 14px;
++  flex-wrap: wrap;
++  margin: 0 0 20px;
++  padding: 14px 16px;
++  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
++  background: color-mix(in srgb, var(--red) 9%, var(--surface));
++  border-radius: var(--radius-sm);
++  font-size: 14px;
++}
++
++.banner p {
++  margin: 0;
++}
++
++.banner code {
++  color: var(--text);
++}
++
++.empty {
++  padding: 22px 0 6px;
++  color: var(--text-3);
++  font-size: 13.5px;
++}
++
++.empty b {
++  display: block;
++  color: var(--text-2);
++  font-size: 14px;
++  margin-bottom: 2px;
++}
++
++/* Footer */
++.footer {
++  margin-top: 40px;
++  padding-top: 20px;
++  border-top: 1px solid var(--line-soft);
++  color: var(--text-3);
++  font-size: 12.5px;
++}
++
++.footer h2 {
++  margin: 0 0 8px;
++  font-size: 13px;
++  color: var(--text-2);
++}
++
++.footer p {
++  margin: 0 0 6px;
++  max-width: 90ch;
++}
++
++@keyframes rise {
++  from {
++    opacity: 0;
++    transform: translateY(10px);
++  }
++  to {
++    opacity: 1;
++    transform: none;
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  *,
++  *::before,
++  *::after {
++    animation-duration: 0.01ms !important;
++    transition-duration: 0.01ms !important;
++  }
++}
++
++@media (max-width: 900px) {
++  .layout {
++    grid-template-columns: 1fr;
++  }
++
++  .steps {
++    grid-template-columns: 1fr;
++    gap: 10px;
++  }
++
++  .intro {
++    padding-top: 34px;
++  }
+ }
+diff --git a/apps/web/src/app/layout.tsx b/apps/web/src/app/layout.tsx
+index 9d00807..d4785fc 100644
+--- a/apps/web/src/app/layout.tsx
++++ b/apps/web/src/app/layout.tsx
+@@ -4,9 +4,9 @@ import "./globals.css";
+ const brandName = process.env.NEXT_PUBLIC_BRAND_NAME || "VeriRoute";
+ 
+ export const metadata: Metadata = {
+-  title: `${brandName} — Shadow API Truth Board`,
++  title: `${brandName} — AI inference you can verify`,
+   description:
+-    "Open Verifiable AI Inference Marketplace on Solana: Zero-retention canary traps, deterministic model fingerprinting, and x402 / SPL Token-2022 compute settlement.",
++    "One API in front of several AI model providers. Every provider is checked for prompt privacy and model authenticity, and each check is signed.",
+ };
+ 
+ export default function RootLayout({
+diff --git a/apps/web/src/app/providers/new/page.tsx b/apps/web/src/app/providers/new/page.tsx
+index 8b86cce..fb46e7d 100644
+--- a/apps/web/src/app/providers/new/page.tsx
++++ b/apps/web/src/app/providers/new/page.tsx
+@@ -1,36 +1,147 @@
+-'use client';
++"use client";
++
++import { useState, type FormEvent } from "react";
++
++import { SiteHeader } from "@/components/SiteHeader";
+ 
+ export default function Page() {
+-    return (
+-        <main style={{ padding: 40, fontFamily: 'sans-serif', background: '#090d16', color: '#ffffff', minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+-            <div style={{ maxWidth: 800, width: '100%', background: '#111827', padding: 40, borderRadius: 12, border: '1px solid #1f2937', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.3)' }}>
+-                <h1 style={{ fontSize: 32, fontWeight: 'bold', marginBottom: 12, color: '#34d399' }}>Onboard GPU Provider</h1>
+-                <p style={{ fontSize: 16, color: '#9ca3af', marginBottom: 24 }}>
+-                    Register your external GPU endpoint with SSRF validation, zero-retention canary integration, and Solana attestation monitoring.
+-                </p>
+-                <form onSubmit={(e) => { e.preventDefault(); alert('Provider registration submitted successfully!'); }} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+-                    <div>
+-                        <label style={{ display: 'block', fontSize: 14, fontWeight: '600', marginBottom: 6, color: '#d1d5db' }}>Provider Name</label>
+-                        <input type="text" placeholder="e.g. My Secure GPU Node" style={{ width: '100%', padding: 12, borderRadius: 6, background: '#1f2937', border: '1px solid #374151', color: '#fff', fontSize: 14 }} required />
+-                    </div>
+-                    <div>
+-                        <label style={{ display: 'block', fontSize: 14, fontWeight: '600', marginBottom: 6, color: '#d1d5db' }}>Endpoint URL (HTTPS Required)</label>
+-                        <input type="url" placeholder="https://api.mygpuprovider.com/v1" style={{ width: '100%', padding: 12, borderRadius: 6, background: '#1f2937', border: '1px solid #374151', color: '#fff', fontSize: 14 }} required />
+-                    </div>
+-                    <div>
+-                        <label style={{ display: 'block', fontSize: 14, fontWeight: '600', marginBottom: 6, color: '#d1d5db' }}>Model Slug</label>
+-                        <input type="text" placeholder="meta-llama/llama-3-70b-instruct" style={{ width: '100%', padding: 12, borderRadius: 6, background: '#1f2937', border: '1px solid #374151', color: '#fff', fontSize: 14 }} required />
+-                    </div>
+-                    <div style={{ display: 'flex', gap: 12, marginTop: 8 }}>
+-                        <button type="submit" style={{ background: '#10b981', color: '#000000', padding: '12px 24px', borderRadius: 6, fontWeight: '600', border: 'none', cursor: 'pointer' }}>
+-                            Register & Run Canary Test
+-                        </button>
+-                        <a href="/" style={{ background: '#374151', color: '#ffffff', padding: '12px 24px', borderRadius: 6, fontWeight: '600', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
+-                            Back to Truth Board
+-                        </a>
+-                    </div>
+-                </form>
++  const [name, setName] = useState("");
++  const [endpoint, setEndpoint] = useState("");
++  const [model, setModel] = useState("");
++
++  function requestInvite(event: FormEvent) {
++    event.preventDefault();
++    const body = [
++      "Hi VeriRoute team,",
++      "",
++      "I would like to publish a model on VeriRoute.",
++      "",
++      `Provider name: ${name}`,
++      `Endpoint: ${endpoint}`,
++      `Model slug: ${model}`,
++      "",
++      "I confirm this endpoint keeps no prompt or completion logs.",
++    ].join("\n");
++    window.location.href = `mailto:hello@veriroute.so?subject=${encodeURIComponent(
++      "Provider onboarding request"
++    )}&body=${encodeURIComponent(body)}`;
++  }
++
++  return (
++    <main className="wrap">
++      <SiteHeader />
++
++      <section className="intro">
++        <h1>Publish your models on VeriRoute.</h1>
++        <p>
++          Bring an OpenAI-compatible endpoint. Before any traffic is routed to
++          you, we run two checks: a privacy leak check and a model authenticity
++          check. Pass both and your models appear in the catalog.
++        </p>
++      </section>
++
++      <div className="layout">
++        <section className="card">
++          <h2>Request onboarding</h2>
++          <p className="sub">
++            Self-serve signup is still in beta, so the team sets up providers by
++            hand. This form opens your mail app with the details filled in.
++          </p>
++          <form onSubmit={requestInvite}>
++            <div className="field">
++              <label className="label" htmlFor="provider-name">
++                Provider name
++              </label>
++              <input
++                id="provider-name"
++                className="input"
++                value={name}
++                onChange={(e) => setName(e.target.value)}
++                placeholder="e.g. Northwind GPU"
++                required
++              />
++            </div>
++            <div className="field">
++              <label className="label" htmlFor="endpoint">
++                Endpoint URL
++              </label>
++              <input
++                id="endpoint"
++                className="input"
++                type="url"
++                value={endpoint}
++                onChange={(e) => setEndpoint(e.target.value)}
++                placeholder="https://api.example.com/v1"
++                required
++              />
++              <p className="hint">HTTPS only. Must expose /chat/completions.</p>
++            </div>
++            <div className="field">
++              <label className="label" htmlFor="model-slug">
++                Model slug
++              </label>
++              <input
++                id="model-slug"
++                className="input"
++                value={model}
++                onChange={(e) => setModel(e.target.value)}
++                placeholder="e.g. llama-3.3-70b"
++                required
++              />
+             </div>
+-        </main>
+-    );
++            <button className="btn btn-primary" type="submit">
++              Send request
++            </button>
++          </form>
++        </section>
++
++        <div className="stack">
++          <section className="card">
++            <h2>What we need</h2>
++            <ul className="checklist">
++              <li>
++                <b>HTTPS, OpenAI-compatible</b>
++                <span>
++                  An endpoint that answers POST /chat/completions with the
++                  standard request and response shape.
++                </span>
++              </li>
++              <li>
++                <b>No prompt logging</b>
++                <span>
++                  The privacy check plants a tracking link in a fake prompt. If
++                  your logs fetch it, the check fails.
++                </span>
++              </li>
++              <li>
++                <b>Stable model ids</b>
++                <span>
++                  The authenticity check repeats one prompt with a fixed seed.
++                  Silent swaps or quantisation changes the answers.
++                </span>
++              </li>
++            </ul>
++          </section>
++
++          <section className="card">
++            <h2>What happens next</h2>
++            <ul className="checklist">
++              <li>
++                <b>1 · We reply within two days</b>
++                <span>Usually sooner, with a test key for your endpoint.</span>
++              </li>
++              <li>
++                <b>2 · We run both checks</b>
++                <span>You get the signed results, pass or fail.</span>
++              </li>
++              <li>
++                <b>3 · Your models go live</b>
++                <span>Routing starts at the trust score the checks earn.</span>
++              </li>
++            </ul>
++          </section>
++        </div>
++      </div>
++    </main>
++  );
+ }
+diff --git a/apps/web/src/app/receipts/[id]/page.tsx b/apps/web/src/app/receipts/[id]/page.tsx
+index f201b39..bb6e4fb 100644
+--- a/apps/web/src/app/receipts/[id]/page.tsx
++++ b/apps/web/src/app/receipts/[id]/page.tsx
+@@ -1,5 +1,7 @@
+ import type { Metadata } from "next";
+ 
++import { SiteHeader } from "@/components/SiteHeader";
++
+ interface ReceiptPageProps {
+   params: Promise<{ id: string }>;
+ }
+@@ -11,16 +13,16 @@ export async function generateMetadata({
+   const ogSvgPath = `/v1/receipts/${encodeURIComponent(id)}/og.svg`;
+ 
+   return {
+-    title: `Solana Audit Attestation ${id} — VeriRoute`,
++    title: `Proof receipt ${id} — VeriRoute`,
+     description:
+-      "Cryptographically signed zero-retention canary and deterministic model fingerprint audit receipt on Solana.",
++      "Signed record of a privacy and model authenticity check on a VeriRoute provider.",
+     openGraph: {
+-      title: `Provider Verification Receipt (${id})`,
++      title: `Provider proof receipt (${id})`,
+       images: [{ url: ogSvgPath, width: 1200, height: 630 }],
+     },
+     twitter: {
+       card: "summary_large_image",
+-      title: `Provider Verification Receipt (${id})`,
++      title: `Provider proof receipt (${id})`,
+       images: [ogSvgPath],
+     },
+   };
+@@ -31,24 +33,78 @@ export default async function ReceiptPage({ params }: ReceiptPageProps) {
+   const svgSrc = `/v1/receipts/${encodeURIComponent(id)}/og.svg`;
+ 
+   return (
+-    <main style={{ maxWidth: 960, margin: "0 auto", padding: "40px 20px" }}>
+-      <a href="/">← Back to Shadow API Truth Board</a>
+-      <h1 style={{ fontSize: 22, marginTop: 16 }}>
+-        Signed Solana Audit Receipt: <code>{id}</code>
+-      </h1>
+-      <div
+-        style={{
+-          marginTop: 20,
+-          borderRadius: 16,
+-          overflow: "hidden",
+-          border: "1px solid var(--border)",
+-        }}
+-      >
+-        <img
+-          src={svgSrc}
+-          alt={`Audit Receipt ${id}`}
+-          style={{ width: "100%", height: "auto", display: "block" }}
+-        />
++    <main className="wrap">
++      <SiteHeader />
++
++      <section className="intro">
++        <h1>Proof receipt</h1>
++        <p>
++          A signed record of one provider check. Share the link or the image;
++          anyone can compare the signing key against the one published by
++          VeriRoute.
++        </p>
++      </section>
++
++      <div className="layout">
++        <section className="card" style={{ padding: 0, overflow: "hidden" }}>
++          <img
++            src={svgSrc}
++            alt={`Signed receipt for check ${id}`}
++            style={{ display: "block", width: "100%", height: "auto" }}
++          />
++        </section>
++
++        <div className="stack">
++          <section className="card">
++            <h2>What this proves</h2>
++            <ul className="checklist">
++              <li>
++                <b>Privacy</b>
++                <span>
++                  The provider either kept the prompt private or opened the
++                  tracking link and was marked as leaked.
++                </span>
++              </li>
++              <li>
++                <b>Model authenticity</b>
++                <span>
++                  Fixed-seed answers matched the expected model, or they did not
++                  and the provider was flagged.
++                </span>
++              </li>
++              <li>
++                <b>Signature</b>
++                <span>
++                  The record is signed with an Ed25519 key, so it cannot be
++                  edited after the fact.
++                </span>
++              </li>
++            </ul>
++          </section>
++
++          <section className="card">
++            <h2>Receipt id</h2>
++            <p
++              style={{
++                margin: "10px 0 16px",
++                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
++                fontSize: 12.5,
++                wordBreak: "break-all",
++                color: "var(--text-2)",
++              }}
++            >
++              {id}
++            </p>
++            <div className="row">
++              <a className="btn btn-sm" href={svgSrc} target="_blank" rel="noreferrer">
++                Open image
++              </a>
++              <a className="btn btn-sm" href="/">
++                Back to overview
++              </a>
++            </div>
++          </section>
++        </div>
+       </div>
+     </main>
+   );
+diff --git a/apps/web/src/components/TruthBoardClient.tsx b/apps/web/src/components/TruthBoardClient.tsx
+index 4443af4..1011d61 100644
+--- a/apps/web/src/components/TruthBoardClient.tsx
++++ b/apps/web/src/components/TruthBoardClient.tsx
+@@ -1,6 +1,8 @@
+ "use client";
+ 
+-import React, { useCallback, useEffect, useState } from "react";
++import React, { useCallback, useEffect, useMemo, useState } from "react";
++
++import { SiteHeader } from "./SiteHeader";
+ 
+ interface ProviderEntry {
+   provider_id: string;
+@@ -29,7 +31,7 @@ interface AuditEntry {
+   fingerprint_passed: boolean;
+   canary_breached: boolean;
+   latency_ms: number;
+-  attestation_signature?: string;
++  created_at: number;
+ }
+ 
+ interface Disclosures {
+@@ -38,6 +40,13 @@ interface Disclosures {
+   regulatory_terms: string;
+ }
+ 
++interface ReplyFacts {
++  status: number;
++  provider: string | null;
++  trust: string | null;
++  payment: string | null;
++}
++
+ declare global {
+   interface Window {
+     solana?: {
+@@ -46,387 +55,619 @@ declare global {
+   }
+ }
+ 
++const KEY_STORAGE = "vr_api_key";
++const BALANCE_STORAGE = "vr_api_balance_micros";
++
++async function readJson(res: Response): Promise<any> {
++  const text = await res.text();
++  try {
++    return text ? JSON.parse(text) : null;
++  } catch {
++    return null;
++  }
++}
++
++function errorText(err: unknown): string {
++  if (err instanceof Error) return err.message;
++  return String(err);
++}
++
++function apiError(data: any, status: number): string {
++  return (
++    data?.error?.message ||
++    (typeof data?.error === "string" ? data.error : "") ||
++    `the gateway answered ${status}`
++  );
++}
++
++function priceLabel(micros: number): string {
++  if (!micros) return "free";
++  return `$${(micros / 1_000_000).toFixed(2)} / M tokens`;
++}
++
++function when(unixSeconds: number): string {
++  return new Date(unixSeconds * 1000).toLocaleString(undefined, {
++    month: "short",
++    day: "numeric",
++    hour: "2-digit",
++    minute: "2-digit",
++  });
++}
++
+ export function TruthBoardClient() {
++  const [status, setStatus] = useState<"loading" | "live" | "offline">("loading");
++  const [error, setError] = useState<string>("");
+   const [wallet, setWallet] = useState<string | null>(null);
+   const [apiKey, setApiKey] = useState<string>("");
++  const [balanceMicros, setBalanceMicros] = useState<number>(0);
+   const [providers, setProviders] = useState<ProviderEntry[]>([]);
+   const [models, setModels] = useState<ModelEntry[]>([]);
+   const [audits, setAudits] = useState<AuditEntry[]>([]);
+   const [disclosures, setDisclosures] = useState<Disclosures | null>(null);
+   const [selectedModel, setSelectedModel] = useState<string>("");
+   const [prompt, setPrompt] = useState<string>(
+-    "Summarize in 2 sentences why zero-retention canary verification matters for AI inference on Solana."
+-  );
+-  const [consoleOutput, setConsoleOutput] = useState<string>(
+-    "// Verified gateway responses, routing headers, and Solana x402 challenges appear here."
++    "Explain in two sentences why privacy checks matter when using hosted AI models."
+   );
++  const [answer, setAnswer] = useState<string | null>(null);
++  const [facts, setFacts] = useState<ReplyFacts | null>(null);
++  const [raw, setRaw] = useState<string | null>(null);
++  const [showRaw, setShowRaw] = useState(false);
++  const [sending, setSending] = useState(false);
++  const [minting, setMinting] = useState(false);
++  const [probing, setProbing] = useState<string | null>(null);
++  const [copied, setCopied] = useState(false);
+ 
+-  const refreshBoard = useCallback(async () => {
++  const refresh = useCallback(async () => {
+     try {
+-      const [mRes, lbRes, aRes] = await Promise.all([
+-        fetch("/v1/models"),
+-        fetch("/v1/providers/leaderboard"),
+-        fetch("/v1/audits"),
++      const [modelsRes, boardRes, auditsRes] = await Promise.all([
++        fetch("/v1/models", { cache: "no-store" }),
++        fetch("/v1/providers/leaderboard", { cache: "no-store" }),
++        fetch("/v1/audits", { cache: "no-store" }),
++      ]);
++      if (!modelsRes.ok || !boardRes.ok || !auditsRes.ok) {
++        throw new Error(
++          `the gateway answered ${modelsRes.status}, ${boardRes.status} and ${auditsRes.status}`
++        );
++      }
++      const [modelsJson, boardJson, auditsJson] = await Promise.all([
++        readJson(modelsRes),
++        readJson(boardRes),
++        readJson(auditsRes),
+       ]);
+-      const mJson = await mRes.json();
+-      const lbJson = await lbRes.json();
+-      const aJson = await aRes.json();
+ 
+-      const nextModels: ModelEntry[] = mJson.data || [];
++      const nextModels: ModelEntry[] = modelsJson?.data || [];
+       setModels(nextModels);
+-      if (nextModels.length > 0 && !selectedModel) {
+-        setSelectedModel(nextModels[0].id);
+-      }
+-      setProviders(lbJson.providers || []);
+-      setDisclosures(lbJson.disclosures || null);
+-      setAudits(aJson.audits || []);
++      setSelectedModel((prev) => prev || nextModels[0]?.id || "");
++      setProviders(boardJson?.providers || []);
++      setDisclosures(boardJson?.disclosures || null);
++      setAudits(auditsJson?.audits || []);
++      setStatus("live");
++      setError("");
+     } catch (err) {
+-      setConsoleOutput(`Gateway connection error: ${String(err)}`);
++      setStatus("offline");
++      setError(
++        `Can't reach the verification gateway (${errorText(err)}). Start it on port 8080, then retry.`
++      );
+     }
+-  }, [selectedModel]);
++  }, []);
+ 
+   useEffect(() => {
+-    void refreshBoard();
+-  }, [refreshBoard]);
++    const storedKey = sessionStorage.getItem(KEY_STORAGE);
++    if (storedKey) setApiKey(storedKey);
++    const storedBalance = Number(sessionStorage.getItem(BALANCE_STORAGE));
++    if (Number.isFinite(storedBalance)) setBalanceMicros(storedBalance);
++    void refresh();
++  }, [refresh]);
++
++  // One row per model: the list is already sorted by trust, so keep the first.
++  const modelOptions = useMemo(() => {
++    const seen = new Set<string>();
++    return models.filter((m) => {
++      if (seen.has(m.id)) return false;
++      seen.add(m.id);
++      return true;
++    });
++  }, [models]);
++
++  const origin = typeof window === "undefined" ? "" : window.location.origin;
++  const snippet = [
++    `curl ${origin}/v1/chat/completions \\`,
++    `  -H "Authorization: Bearer ${apiKey || "vr_demo_…"}" \\`,
++    `  -d '{"model":"${selectedModel || "deepseek-r1"}","messages":[{"role":"user","content":"Hello"}]}'`,
++  ].join("\n");
+ 
+   async function connectWallet() {
+     if (!window.solana) {
+-      setConsoleOutput(
+-        "No Solana Wallet Standard extension found in browser. Click '1-Click Demo API Key' to test immediately."
++      setError(
++        "No Solana wallet extension found in this browser. Get a free key instead — it works without a wallet."
+       );
+       return;
+     }
+-    const res = await window.solana.connect();
+-    setWallet(res.publicKey.toString());
++    try {
++      const res = await window.solana.connect();
++      setWallet(res.publicKey.toString());
++    } catch (err) {
++      setError(`Wallet connection was cancelled (${errorText(err)}).`);
++    }
+   }
+ 
+-  async function mintDemoKey() {
+-    const res = await fetch("/v1/demo/issue-key", {
+-      method: "POST",
+-      headers: { "Content-Type": "application/json" },
+-      body: JSON.stringify({ owner_wallet: wallet }),
+-    });
+-    const data = await res.json();
+-    if (data.api_key) {
++  async function mintKey() {
++    setMinting(true);
++    setError("");
++    try {
++      const res = await fetch("/v1/demo/issue-key", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({ owner_wallet: wallet }),
++      });
++      const data = await readJson(res);
++      if (!res.ok || !data?.api_key) {
++        throw new Error(apiError(data, res.status));
++      }
+       setApiKey(data.api_key);
++      setBalanceMicros(data.balance_micros ?? 0);
++      sessionStorage.setItem(KEY_STORAGE, data.api_key);
++      sessionStorage.setItem(BALANCE_STORAGE, String(data.balance_micros ?? 0));
++    } catch (err) {
++      setError(`Could not create a key: ${errorText(err)}`);
++    } finally {
++      setMinting(false);
+     }
+-    setConsoleOutput(JSON.stringify(data, null, 2));
+   }
+ 
+-  async function runCanaryProbe(providerId: string) {
+-    const matching = models.find((m) => m.owned_by === providerId);
+-    const slug = matching ? matching.id : "llama-3.3-70b-free";
+-    const res = await fetch("/v1/audits/run", {
+-      method: "POST",
+-      headers: { "Content-Type": "application/json" },
+-      body: JSON.stringify({
+-        provider_id: providerId,
+-        model_slug: slug,
+-        auditor_wallet: wallet,
+-      }),
+-    });
+-    const data = await res.json();
+-    setConsoleOutput(JSON.stringify(data, null, 2));
+-    await refreshBoard();
++  async function sendRequest() {
++    if (!apiKey) {
++      setError("Add an API key first — click “Get a free key” above.");
++      return;
++    }
++    if (!selectedModel) {
++      setError("No models are available yet. Retry once the gateway is reachable.");
++      return;
++    }
++    setSending(true);
++    setError("");
++    setAnswer(null);
++    setFacts(null);
++    setRaw(null);
++    setShowRaw(false);
++    try {
++      const res = await fetch("/v1/chat/completions", {
++        method: "POST",
++        headers: {
++          "Content-Type": "application/json",
++          Authorization: `Bearer ${apiKey}`,
++        },
++        body: JSON.stringify({
++          model: selectedModel,
++          zero_retention: true,
++          messages: [{ role: "user", content: prompt }],
++        }),
++      });
++      const data = await readJson(res);
++      const text: string | undefined = data?.choices?.[0]?.message?.content;
++      const payment = res.headers.get("x-payment-required");
++
++      if (!res.ok && !text) {
++        throw new Error(
++          payment
++            ? "This request needs credits. Top up from the Credits page, then retry."
++            : apiError(data, res.status)
++        );
++      }
++
++      setAnswer(text || "The provider returned an empty answer.");
++      setFacts({
++        status: res.status,
++        provider: res.headers.get("x-provider-id"),
++        trust: res.headers.get("x-trust-score"),
++        payment,
++      });
++      setRaw(JSON.stringify(data, null, 2));
++    } catch (err) {
++      setError(`Request failed: ${errorText(err)}`);
++    } finally {
++      setSending(false);
++    }
++  }
++
++  async function runCheck(providerId: string) {
++    const slug = models.find((m) => m.owned_by === providerId)?.id;
++    if (!slug) {
++      setError("This provider has no callable model right now, so it can't be checked.");
++      return;
++    }
++    setProbing(providerId);
++    setError("");
++    try {
++      const res = await fetch("/v1/audits/run", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({
++          provider_id: providerId,
++          model_slug: slug,
++          auditor_wallet: wallet,
++        }),
++      });
++      const data = await readJson(res);
++      if (!res.ok) {
++        throw new Error(apiError(data, res.status));
++      }
++      await refresh();
++    } catch (err) {
++      setError(`Check failed: ${errorText(err)}`);
++    } finally {
++      setProbing(null);
++    }
+   }
+ 
+   async function simulateLeak(trapPath: string) {
+-    await fetch(trapPath);
+-    await refreshBoard();
++    try {
++      await fetch(trapPath);
++      await refresh();
++    } catch (err) {
++      setError(`Could not simulate the leak: ${errorText(err)}`);
++    }
+   }
+ 
+-  async function runVerifiedInference() {
+-    const res = await fetch("/v1/chat/completions", {
+-      method: "POST",
+-      headers: {
+-        "Content-Type": "application/json",
+-        Authorization: `Bearer ${apiKey}`,
+-      },
+-      body: JSON.stringify({
+-        model: selectedModel,
+-        zero_retention: true,
+-        messages: [{ role: "user", content: prompt }],
+-      }),
+-    });
+-    const body = await res.json();
+-    setConsoleOutput(
+-      JSON.stringify(
+-        {
+-          http_status: res.status,
+-          x_provider_id: res.headers.get("x-provider-id"),
+-          x_trust_score: res.headers.get("x-trust-score"),
+-          x_payment_required: res.headers.get("x-payment-required"),
+-          body,
+-        },
+-        null,
+-        2
+-      )
+-    );
++  async function copySnippet() {
++    try {
++      await navigator.clipboard.writeText(snippet);
++      setCopied(true);
++      setTimeout(() => setCopied(false), 1600);
++    } catch {
++      setError("Your browser blocked clipboard access. Select the code and copy it by hand.");
++    }
+   }
+ 
+   return (
+-    <main style={{ maxWidth: 1180, margin: "0 auto", padding: "28px 20px 64px" }}>
+-      <header
+-        style={{
+-          display: "flex",
+-          justifyContent: "space-between",
+-          alignItems: "center",
+-          flexWrap: "wrap",
+-          gap: 16,
+-          paddingBottom: 20,
+-          borderBottom: "1px solid var(--border)",
+-        }}
+-      >
+-        <div>
+-          <h1 style={{ margin: 0, fontSize: 24 }}>
+-            VeriRoute{" "}
+-            <span style={{ color: "var(--muted)", fontWeight: 400 }}>
+-              // Shadow API Truth Board
+-            </span>
+-          </h1>
+-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--muted)" }}>
+-            Open Verifiable AI Inference Marketplace &amp; x402 Compute Router on Solana
++    <main className="wrap">
++      <SiteHeader status={status} />
++
++      <section className="intro">
++        <h1>AI inference you can verify.</h1>
++        <p>
++          One API in front of several model providers. Every provider is checked
++          for two things: it keeps your prompts private, and it serves the model
++          it advertises. Each check is signed, so you can show the proof to
++          anyone.
++        </p>
++      </section>
++
++      <ol className="steps">
++        <li>
++          <b>1 · Get a free key</b>
++          <span>No signup. Comes with $0.50 of test credit.</span>
++        </li>
++        <li>
++          <b>2 · Send a request</b>
++          <span>Pick a model, ask anything, see the real answer.</span>
++        </li>
++        <li>
++          <b>3 · Read the proof</b>
++          <span>Provider, trust score and privacy result come back with it.</span>
++        </li>
++      </ol>
++
++      {error && (
++        <div className="banner" role="alert">
++          <p>{error}</p>
++          <button className="btn btn-sm" onClick={() => void refresh()}>
++            Retry
++          </button>
++        </div>
++      )}
++
++      <div className="layout">
++        <section className="card">
++          <h2>Send a verified request</h2>
++          <p className="sub">
++            This calls the gateway exactly like your own code would. Nothing is
++            mocked.
+           </p>
++
++          <div className="field">
++            <div className="card-head" style={{ marginBottom: 6 }}>
++              <label className="label" htmlFor="api-key" style={{ marginBottom: 0 }}>
++                API key
++              </label>
++              <button
++                className="btn btn-sm"
++                onClick={() => void mintKey()}
++                disabled={minting}
++              >
++                {minting ? "Creating…" : apiKey ? "Replace key" : "Get a free key"}
++              </button>
++            </div>
++            <input
++              id="api-key"
++              className="input"
++              value={apiKey}
++              onChange={(e) => setApiKey(e.target.value)}
++              placeholder="vr_demo_…"
++              autoComplete="off"
++              spellCheck={false}
++            />
++          </div>
++
++          <div className="field">
++            <label className="label" htmlFor="model">
++              Model
++            </label>
++            <select
++              id="model"
++              className="select"
++              value={selectedModel}
++              onChange={(e) => setSelectedModel(e.target.value)}
++            >
++              {modelOptions.length === 0 && <option value="">No models yet</option>}
++              {modelOptions.map((m) => (
++                <option key={`${m.owned_by}:${m.id}`} value={m.id}>
++                  {`${m.id} — ${m.provider_name} · trust ${m.trust_score} · ${m.avg_latency_ms}ms · ${priceLabel(
++                    m.price_micros_per_million
++                  )}`}
++                </option>
++              ))}
++            </select>
++          </div>
++
++          <div className="field">
++            <label className="label" htmlFor="prompt">
++              Prompt
++            </label>
++            <textarea
++              id="prompt"
++              className="textarea"
++              rows={3}
++              value={prompt}
++              onChange={(e) => setPrompt(e.target.value)}
++            />
++          </div>
++
++          <div className="row">
++            <button
++              className="btn btn-primary"
++              onClick={() => void sendRequest()}
++              disabled={sending}
++            >
++              {sending ? "Sending…" : "Send request"}
++            </button>
++            <span className="muted">First request can take a few seconds.</span>
++          </div>
++
++          {answer && (
++            <div className="result">
++              <h3>Response</h3>
++              <p className="answer">{answer}</p>
++              <ul className="facts">
++                {facts?.provider && (
++                  <li className="fact">
++                    Routed to <b>{facts.provider}</b>
++                  </li>
++                )}
++                {facts?.trust && (
++                  <li className="fact">
++                    Trust <b>{facts.trust}</b>
++                  </li>
++                )}
++                {facts && (
++                  <li className="fact">
++                    HTTP <b>{facts.status}</b>
++                  </li>
++                )}
++              </ul>
++              {raw && (
++                <p className="hint">
++                  <button
++                    className="btn btn-sm"
++                    onClick={() => setShowRaw((v) => !v)}
++                  >
++                    {showRaw ? "Hide raw response" : "Show raw response"}
++                  </button>
++                </p>
++              )}
++              {showRaw && raw && <pre className="raw">{raw}</pre>}
++            </div>
++          )}
++        </section>
++
++        <div className="stack">
++          <section className="card">
++            <h2>Your key</h2>
++            {apiKey ? (
++              <>
++                <p className="sub" style={{ marginBottom: 12 }}>
++                  Balance{" "}
++                  <b style={{ color: "var(--text)" }}>
++                    ${(balanceMicros / 1_000_000).toFixed(2)}
++                  </b>{" "}
++                  · non-transferable test credit
++                </p>
++                <div className="snippet">
++                  <pre>{snippet}</pre>
++                  <button className="btn btn-sm" onClick={() => void copySnippet()}>
++                    {copied ? "Copied" : "Copy"}
++                  </button>
++                </div>
++              </>
++            ) : (
++              <div className="empty">
++                <b>No key yet</b>
++                Get a free key above, or connect a wallet to tie it to your
++                address. The key is kept in this tab only.
++              </div>
++            )}
++            <p className="hint">
++              {wallet ? (
++                <>
++                  Wallet {wallet.slice(0, 4)}…{wallet.slice(-4)} connected.
++                </>
++              ) : (
++                <button className="btn btn-sm" onClick={() => void connectWallet()}>
++                  Connect Solana wallet
++                </button>
++              )}
++            </p>
++          </section>
++
++          <section className="card">
++            <h2>What we check</h2>
++            <ul className="checklist">
++              <li>
++                <b>Privacy leak check</b>
++                <span>
++                  A fake prompt carries a unique tracking link. If a provider&apos;s
++                  logs ever open it, the leak is caught and the provider is
++                  blocked.
++                </span>
++              </li>
++              <li>
++                <b>Model authenticity</b>
++                <span>
++                  The same prompt is repeated with a fixed seed. Changed answers
++                  expose a silently swapped or compressed model.
++                </span>
++              </li>
++              <li>
++                <b>Signed receipts</b>
++                <span>
++                  Every check is signed with a Solana key, so a result can be
++                  shared and verified later.
++                </span>
++              </li>
++            </ul>
++          </section>
+         </div>
++      </div>
+ 
+-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+-          <button
+-            onClick={connectWallet}
+-            style={{
+-              padding: "9px 14px",
+-              borderRadius: 10,
+-              border: "1px solid var(--border)",
+-              background: "#162036",
+-              color: "var(--text)",
+-              cursor: "pointer",
+-            }}
+-          >
+-            {wallet ? `${wallet.slice(0, 4)}...${wallet.slice(-4)}` : "Connect Solana Wallet"}
+-          </button>
+-          <button
+-            onClick={mintDemoKey}
+-            style={{
+-              padding: "9px 14px",
+-              borderRadius: 10,
+-              border: "none",
+-              background: "var(--green)",
+-              color: "#04120c",
+-              fontWeight: 700,
+-              cursor: "pointer",
+-            }}
+-          >
+-            1-Click Demo API Key
+-          </button>
++      <section className="card" style={{ marginTop: 20 }}>
++        <div className="card-head">
++          <h2>Providers right now</h2>
++          <span className="muted">
++            {providers.length} connected · trust is 0–100
++          </span>
+         </div>
+-      </header>
+-
+-      <div
+-        style={{
+-          display: "grid",
+-          gridTemplateColumns: "1.4fr 1fr",
+-          gap: 20,
+-          marginTop: 24,
+-        }}
+-      >
+-        <section
+-          style={{
+-            background: "var(--panel)",
+-            border: "1px solid var(--border)",
+-            borderRadius: 16,
+-            padding: 20,
+-          }}
+-        >
+-          <h2 style={{ marginTop: 0, fontSize: 17 }}>Live Provider Verification Matrix</h2>
+-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
++        <div className="table-wrap">
++          <table>
+             <thead>
+-              <tr style={{ color: "var(--muted)", textAlign: "left" }}>
+-                <th style={{ padding: "8px 6px" }}>Provider</th>
+-                <th style={{ padding: "8px 6px" }}>Trust</th>
+-                <th style={{ padding: "8px 6px" }}>Privacy Status</th>
+-                <th style={{ padding: "8px 6px" }}>Probe</th>
++              <tr>
++                <th scope="col">Provider</th>
++                <th scope="col">Trust</th>
++                <th scope="col">Privacy</th>
++                <th scope="col">
++                  <span className="visually-hidden">Action</span>
++                </th>
+               </tr>
+             </thead>
+             <tbody>
++              {providers.length === 0 && (
++                <tr>
++                  <td colSpan={4}>
++                    <div className="empty">
++                      <b>No providers loaded</b>
++                      {status === "offline"
++                        ? "Start the gateway on port 8080, then press Retry above."
++                        : "Waiting for the gateway to answer."}
++                    </div>
++                  </td>
++                </tr>
++              )}
+               {providers.map((p) => (
+-                <tr key={p.provider_id} style={{ borderTop: "1px solid var(--border)" }}>
+-                  <td style={{ padding: "10px 6px" }}>
+-                    <strong>{p.name}</strong>
+-                    <div style={{ fontSize: 11.5, color: "var(--muted)" }}>{p.provider_id}</div>
++                <tr key={p.provider_id}>
++                  <td>
++                    <span className="provider-name">{p.name}</span>
++                    <span className="provider-id">{p.provider_id}</span>
+                   </td>
+-                  <td style={{ padding: "10px 6px", fontFamily: "monospace", fontWeight: 700 }}>
+-                    {p.trust_score}/100
++                  <td>
++                    <div className="trust">
++                      <span className="trust-bar" aria-hidden="true">
++                        <span
++                          className="trust-fill"
++                          style={{
++                            width: `${Math.max(0, Math.min(100, p.trust_score))}%`,
++                            background: p.trust_score < 40 ? "var(--red)" : "var(--green)",
++                          }}
++                        />
++                      </span>
++                      {p.trust_score}
++                    </div>
+                   </td>
+-                  <td style={{ padding: "10px 6px" }}>
+-                    <span
+-                      style={{
+-                        color: p.canary_breached ? "var(--red)" : "var(--green)",
+-                        fontFamily: "monospace",
+-                        fontSize: 12,
+-                      }}
+-                    >
+-                      {p.canary_breached ? "CANARY BREACH — BANNED" : "ZERO-RETENTION HONORED"}
+-                    </span>
++                  <td>
++                    {p.canary_breached ? (
++                      <span className="pill bad">Leaked data · blocked</span>
++                    ) : (
++                      <span className="pill ok">No leak detected</span>
++                    )}
+                   </td>
+-                  <td style={{ padding: "10px 6px" }}>
++                  <td>
+                     <button
+-                      onClick={() => runCanaryProbe(p.provider_id)}
+-                      style={{
+-                        padding: "6px 10px",
+-                        borderRadius: 8,
+-                        border: "1px solid var(--border)",
+-                        background: "#162036",
+-                        color: "var(--text)",
+-                        cursor: "pointer",
+-                      }}
++                      className="btn btn-sm"
++                      onClick={() => void runCheck(p.provider_id)}
++                      disabled={probing === p.provider_id}
+                     >
+-                      Run Probe
++                      {probing === p.provider_id ? "Checking…" : "Run check"}
+                     </button>
+                   </td>
+                 </tr>
+               ))}
+             </tbody>
+           </table>
++        </div>
++        <p className="hint">
++          A check sends one probe request to the provider; allow up to a minute.
++        </p>
++      </section>
+ 
+-          <h3 style={{ marginTop: 24, fontSize: 15 }}>Signed Solana Audit Receipts</h3>
+-          {audits.map((a) => (
+-            <div
+-              key={a.audit_id}
+-              style={{
+-                display: "flex",
+-                justifyContent: "space-between",
+-                alignItems: "center",
+-                padding: "8px 0",
+-                borderTop: "1px solid var(--border)",
+-                fontSize: 12.5,
+-                gap: 8,
+-              }}
+-            >
+-              <span>
+-                <strong>{a.provider_name}</strong> ({a.model_slug}) — FP:{" "}
+-                {a.fingerprint_passed ? "PASS" : "FAIL"} |{" "}
+-                {a.canary_breached ? "BREACHED" : "CLEAN"}
+-              </span>
+-              <span style={{ display: "flex", gap: 8 }}>
++      <section className="card" style={{ marginTop: 20 }}>
++        <div className="card-head">
++          <h2>Recent checks</h2>
++          <span className="muted">{audits.length} receipts</span>
++        </div>
++        {audits.length === 0 ? (
++          <div className="empty">
++            <b>Nothing checked yet</b>
++            Run a check on any provider above. Results appear here with a
++            shareable receipt.
++          </div>
++        ) : (
++          audits.map((a) => (
++            <div className="audit" key={a.audit_id}>
++              <div className="audit-main">
++                <b>{a.provider_name}</b> <span className="muted">· {a.model_slug}</span>
++                <div className="muted">
++                  {when(a.created_at)} · {a.latency_ms}ms
++                </div>
++              </div>
++              <div className="audit-meta">
++                <span className={`pill ${a.fingerprint_passed ? "ok" : "bad"}`}>
++                  {a.fingerprint_passed ? "Model matched" : "Model swapped"}
++                </span>
++                <span className={`pill ${a.canary_breached ? "bad" : "ok"}`}>
++                  {a.canary_breached ? "Leaked data" : "Kept private"}
++                </span>
+                 {!a.canary_breached && (
+                   <button
+-                    onClick={() => simulateLeak(a.canary_trap_path)}
+-                    style={{
+-                      padding: "4px 8px",
+-                      borderRadius: 6,
+-                      border: "1px solid var(--red)",
+-                      background: "transparent",
+-                      color: "var(--red)",
+-                      cursor: "pointer",
+-                    }}
++                    className="btn btn-sm btn-danger"
++                    onClick={() => void simulateLeak(a.canary_trap_path)}
++                    title="Demo only: trips the tracking link to show what a leak looks like"
+                   >
+-                    Simulate Leak
++                    Show a leak
+                   </button>
+                 )}
+-                <a href={`/receipts/${a.audit_id}`}>Share Receipt</a>
+-              </span>
++                <a className="btn btn-sm" href={`/receipts/${a.audit_id}`}>
++                  View receipt
++                </a>
++              </div>
+             </div>
+-          ))}
+-        </section>
+-
+-        <section
+-          style={{
+-            background: "var(--panel)",
+-            border: "1px solid var(--border)",
+-            borderRadius: 16,
+-            padding: 20,
+-          }}
+-        >
+-          <h2 style={{ marginTop: 0, fontSize: 17 }}>Verified Inference &amp; x402 Playground</h2>
+-          <input
+-            value={apiKey}
+-            onChange={(e) => setApiKey(e.target.value)}
+-            placeholder="API Key (vr_demo_...)"
+-            style={{
+-              width: "100%",
+-              padding: 10,
+-              borderRadius: 8,
+-              border: "1px solid var(--border)",
+-              background: "#090f1d",
+-              color: "var(--text)",
+-              marginBottom: 10,
+-            }}
+-          />
+-          <select
+-            value={selectedModel}
+-            onChange={(e) => setSelectedModel(e.target.value)}
+-            style={{
+-              width: "100%",
+-              padding: 10,
+-              borderRadius: 8,
+-              border: "1px solid var(--border)",
+-              background: "#090f1d",
+-              color: "var(--text)",
+-              marginBottom: 10,
+-            }}
+-          >
+-            {models.map((m) => (
+-              <option key={`${m.owned_by}:${m.id}`} value={m.id}>
+-                {m.id} via {m.provider_name} (trust {m.trust_score})
+-              </option>
+-            ))}
+-          </select>
+-          <textarea
+-            value={prompt}
+-            onChange={(e) => setPrompt(e.target.value)}
+-            rows={3}
+-            style={{
+-              width: "100%",
+-              padding: 10,
+-              borderRadius: 8,
+-              border: "1px solid var(--border)",
+-              background: "#090f1d",
+-              color: "var(--text)",
+-              marginBottom: 10,
+-            }}
+-          />
+-          <button
+-            onClick={runVerifiedInference}
+-            style={{
+-              padding: "9px 14px",
+-              borderRadius: 10,
+-              border: "none",
+-              background: "var(--green)",
+-              color: "#04120c",
+-              fontWeight: 700,
+-              cursor: "pointer",
+-            }}
+-          >
+-            Route Verified Inference
+-          </button>
+-          <pre
+-            style={{
+-              marginTop: 14,
+-              background: "#060a13",
+-              padding: 12,
+-              borderRadius: 10,
+-              border: "1px solid var(--border)",
+-              overflowX: "auto",
+-              fontSize: 12,
+-            }}
+-          >
+-            {consoleOutput}
+-          </pre>
+-        </section>
+-      </div>
++          ))
++        )}
++      </section>
+ 
+       {disclosures && (
+-        <footer
+-          style={{
+-            marginTop: 32,
+-            paddingTop: 16,
+-            borderTop: "1px solid var(--border)",
+-            fontSize: 12,
+-            color: "var(--muted)",
+-          }}
+-        >
+-          <p style={{ margin: "4px 0" }}>{disclosures.credit_terms}</p>
+-          <p style={{ margin: "4px 0" }}>{disclosures.verification_terms}</p>
+-          <p style={{ margin: "4px 0" }}>{disclosures.regulatory_terms}</p>
++        <footer className="footer">
++          <h2>Legal</h2>
++          <p>{disclosures.credit_terms}</p>
++          <p>{disclosures.verification_terms}</p>
++          <p>{disclosures.regulatory_terms}</p>
+         </footer>
+       )}
+     </main>
+diff --git a/apps/web/tsconfig.json b/apps/web/tsconfig.json
+index 0b1cb26..d12eeb7 100644
+--- a/apps/web/tsconfig.json
++++ b/apps/web/tsconfig.json
+@@ -1,7 +1,11 @@
+ {
+   "compilerOptions": {
+     "target": "ES2022",
+-    "lib": ["dom", "dom.iterable", "esnext"],
++    "lib": [
++      "dom",
++      "dom.iterable",
++      "esnext"
++    ],
+     "allowJs": false,
+     "skipLibCheck": true,
+     "strict": true,
+@@ -13,11 +17,24 @@
+     "isolatedModules": true,
+     "jsx": "preserve",
+     "incremental": true,
+-    "plugins": [{ "name": "next" }],
++    "plugins": [
++      {
++        "name": "next"
++      }
++    ],
+     "paths": {
+-      "@/*": ["./src/*"]
++      "@/*": [
++        "./src/*"
++      ]
+     }
+   },
+-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx"],
+-  "exclude": ["node_modules"]
++  "include": [
++    "**/*.ts",
++    "**/*.tsx",
++    "next-env.d.ts",
++    ".next/types/**/*.ts"
++  ],
++  "exclude": [
++    "node_modules"
++  ]
+ }
+diff --git a/crates/app-gateway/src/proxy.rs b/crates/app-gateway/src/proxy.rs
+index 2f80527..1999dd7 100644
+--- a/crates/app-gateway/src/proxy.rs
++++ b/crates/app-gateway/src/proxy.rs
+@@ -840,10 +840,17 @@ async fn chat_completions_handler(
+ 
+     if !upstream_resp.status.is_success() {
+         let upstream_status = upstream_resp.status;
++        let hint = if matches!(upstream_status.as_u16(), 401 | 403)
++            && resolve_upstream_api_key(&route.provider_id).is_none()
++        {
++            " — the gateway has no API key for this provider. Set OPENROUTER_API_KEY, GROQ_API_KEY or GEMINI_API_KEY and restart it."
++        } else {
++            ""
++        };
+         let db = state.db.lock().await;
+         let _ = settle_reservation(&db, &reservation_id, 0, fee_bps, now_unix_ts());
+         return Err(GatewayError::UpstreamFailure(format!(
+-            "provider {} returned status {upstream_status}",
++            "provider {} returned status {upstream_status}{hint}",
+             route.provider_id
+         )));
+     }
+diff --git a/crates/app-gateway/src/verification.rs b/crates/app-gateway/src/verification.rs
+index 581e1d2..0a7c7ab 100644
+--- a/crates/app-gateway/src/verification.rs
++++ b/crates/app-gateway/src/verification.rs
+@@ -82,6 +82,20 @@ pub fn build_canary_and_fingerprint_probe(trap_url: &str, upstream_model_id: &st
+     })
+ }
+ 
++/// Removes a pre-inserted run when the probe never ran, so a missing upstream
++/// key cannot leave a fake "failed check" in the audit list.
++async fn discard_untriggered_run(
++    state: &Arc<AppState>,
++    audit_id: &str,
++) -> Result<(), GatewayError> {
++    let db = state.db_mutex().lock().await;
++    db.connection().execute(
++        "DELETE FROM canary_runs WHERE id = ?1 AND canary_triggered = 0",
++        params![audit_id],
++    )?;
++    Ok(())
++}
++
+ pub async fn run_provider_audit_handler(
+     State(state): State<Arc<AppState>>,
+     Json(req): Json<RunAuditRequest>,
+@@ -154,23 +168,37 @@ pub async fn execute_provider_audit(
+         .await;
+     let latency_ms = (started.elapsed().as_millis() as i64).max(1);
+ 
+-    let fingerprint_passed = match upstream_res {
+-        Ok(resp) if resp.status.is_success() => match resp.payload {
+-            UpstreamPayload::Bytes(bytes) => {
+-                let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+-                let text = parsed
+-                    .get("choices")
+-                    .and_then(|c| c.as_array())
+-                    .and_then(|arr| arr.first())
+-                    .and_then(|first| first.get("message"))
+-                    .and_then(|m| m.get("content"))
+-                    .and_then(|c| c.as_str())
+-                    .unwrap_or("");
+-                evaluate_fingerprint_output(text)
+-            }
+-            UpstreamPayload::Stream(_) => false,
+-        },
+-        _ => false,
++    let payload = match upstream_res {
++        Ok(resp) if resp.status.is_success() => resp.payload,
++        Ok(resp) => {
++            discard_untriggered_run(state, &audit_id).await?;
++            return Err(GatewayError::UpstreamFailure(format!(
++                "provider '{provider_id}' answered {} — the check did not run and no trust score changed",
++                resp.status
++            )));
++        }
++        Err(err) => {
++            discard_untriggered_run(state, &audit_id).await?;
++            return Err(GatewayError::UpstreamFailure(format!(
++                "provider '{provider_id}' could not be reached ({err}) — the check did not run and no trust score changed"
++            )));
++        }
++    };
++
++    let fingerprint_passed = match payload {
++        UpstreamPayload::Bytes(bytes) => {
++            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
++            let text = parsed
++                .get("choices")
++                .and_then(|c| c.as_array())
++                .and_then(|arr| arr.first())
++                .and_then(|first| first.get("message"))
++                .and_then(|m| m.get("content"))
++                .and_then(|c| c.as_str())
++                .unwrap_or("");
++            evaluate_fingerprint_output(text)
++        }
++        UpstreamPayload::Stream(_) => false,
+     };
+ 
+     let (canary_breached, updated_trust_score, attestation) = {
+diff --git a/ticomarket b/ticomarket
+deleted file mode 160000
+index 8a3b213..0000000
+--- a/ticomarket
++++ /dev/null
+@@ -1 +0,0 @@
+-Subproject commit 8a3b213f466b692614b26eabbe7f259ab9d54246

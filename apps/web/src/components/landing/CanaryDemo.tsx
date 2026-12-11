@@ -112,14 +112,6 @@ export function CanaryDemo({ providers }: { providers: ProviderRow[] }) {
           })}
         </div>
 
-        <div className="mt-auto grid gap-2 rounded-[10px] border border-[var(--ink-hair)] p-5">
-          <p className="text-[13px] text-[var(--ink-text-2)]">How scoring works</p>
-          <p className="text-[15px] leading-7 text-[var(--ink-text-2)]">
-            A new provider starts at <span data-numeric className="text-[var(--ink-text)]">85</span> and
-            earns the rest. One leak sets it to{" "}
-            <span data-numeric className="text-[var(--ink-danger)]">0</span> and it stops getting traffic.
-          </p>
-        </div>
       </div>
 
       <div
@@ -213,7 +205,7 @@ export function CanaryDemo({ providers }: { providers: ProviderRow[] }) {
         </AnimatePresence>
 
         <p className="mt-5 text-[13px] leading-5 text-[var(--ink-text-2)]">
-          A walkthrough of the real check, run here in your browser. Live results come from the gateway.
+          A demo that runs in your browser
         </p>
       </div>
     </div>

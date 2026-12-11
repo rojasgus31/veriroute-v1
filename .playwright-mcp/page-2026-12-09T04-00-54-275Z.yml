@@ -1,0 +1,17 @@
+- generic [ref=f11e2]:
+  - generic [ref=f11e3]:
+    - navigation "Primary" [ref=f11e4]:
+      - button "Overview" [ref=f11e5]
+      - button "Savings" [ref=f11e11]
+      - button "Trip" [ref=f11e15]
+      - button "Schedule" [ref=f11e18]
+      - button "Settings" [ref=f11e21]
+    - main [ref=f11e25]:
+      - generic [ref=f11e26]:
+        - generic [ref=f11e27]:
+          - heading "Eurosummer" [level=1] [ref=f11e28]
+          - paragraph [ref=f11e29]: What you have saved and what the trip will cost.
+        - generic [ref=f11e30]:
+          - generic [ref=f11e31]: Loading
+          - button "Switch to light theme" [ref=f11e33]
+  - region "Notifications alt+T"

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { Atlas } from "@/components/atlas/Atlas";
-import { Ticker, TopBar } from "@/components/atlas/Chrome";
+import { TopBar } from "@/components/atlas/Chrome";
 import { Panels, panels } from "@/components/atlas/Panel";
 import { buildTiles } from "@/components/atlas/tiles";
 import { fallbackProviders, type ProviderRow } from "@/components/landing/data";
@@ -53,12 +53,9 @@ export default function HomePage() {
               <Atlas tiles={tiles} inert={Boolean(panel)} />
             </div>
             {!panel && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex flex-col items-center gap-2">
-                <Ticker />
-                <a href="/studio" className="atlas-button pointer-events-auto flex h-12 w-[calc(100%-32px)] items-center justify-center rounded-lg bg-[var(--ink-accent)] text-[15px] font-medium text-[var(--ink-accent-ink)] lg:hidden">
-                  Open Studio
-                </a>
-              </div>
+              <a href="/studio" className="atlas-button absolute inset-x-4 bottom-4 z-10 flex h-12 items-center justify-center rounded-lg bg-[var(--ink-accent)] text-[15px] font-medium text-[var(--ink-accent-ink)] lg:hidden">
+                Open Studio
+              </a>
             )}
           </section>
           <Panels open={panel} providers={providers} />

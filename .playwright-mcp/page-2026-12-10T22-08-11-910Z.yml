@@ -1,0 +1,177 @@
+- generic [ref=f1e2]:
+  - banner [ref=f1e3]:
+    - generic [ref=f1e4]:
+      - link "SolRoute" [ref=f1e5] [cursor=pointer]:
+        - /url: "#top"
+      - navigation "Main" [ref=f1e8]:
+        - link "Checks" [ref=f1e9] [cursor=pointer]:
+          - /url: "#checks"
+        - link "Providers" [ref=f1e10] [cursor=pointer]:
+          - /url: "#providers"
+        - link "Questions" [ref=f1e11] [cursor=pointer]:
+          - /url: "#faq"
+      - generic [ref=f1e12]:
+        - link "Truth Board" [ref=f1e13] [cursor=pointer]:
+          - /url: /studio#truth
+        - link "Open Studio" [ref=f1e14] [cursor=pointer]:
+          - /url: /studio
+  - main [ref=f1e15]:
+    - generic [ref=f1e16]:
+      - generic [ref=f1e17]:
+        - paragraph [ref=f1e18]: Solana devnet · 3% protocol fee
+        - heading "Verifiable AI inference router on Solana" [level=1] [ref=f1e19]
+        - paragraph [ref=f1e20]: Single-use canary URLs and deterministic weight probes audit GPU providers per route, slashing prompt scrapers to 0/100 and settling verified tokens in micro-USD.
+        - generic [ref=f1e21]:
+          - link "Open Studio" [ref=f1e22] [cursor=pointer]:
+            - /url: /studio
+          - link "See the checks" [ref=f1e23] [cursor=pointer]:
+            - /url: "#checks"
+      - generic [ref=f1e26]:
+        - generic [ref=f1e27]:
+          - generic [ref=f1e28]: "POST /v1/chat/completions · zero_retention: true"
+          - generic [ref=f1e29]: Solana devnet
+        - list [ref=f1e30]:
+          - listitem [ref=f1e31]:
+            - generic [ref=f1e32]: Audit treasury multisig diff before signing on mainnet.
+          - listitem [ref=f1e33]:
+            - generic [ref=f1e34]: canary
+            - generic [ref=f1e35]: "Canary #c91f armed · seed=42"
+          - listitem [ref=f1e36]:
+            - generic [ref=f1e37]: probe
+            - generic [ref=f1e38]: Weight checksum 1742 verified in 42 ms
+          - listitem [ref=f1e39]:
+            - generic [ref=f1e40]: answer
+            - generic [ref=f1e41]: All three threshold signers match program upgrade authority. Zero external canary fetches observed.
+          - listitem [ref=f1e42]:
+            - generic [ref=f1e46]: Ed25519 receipt signed · settled $0.0004 CREDIT
+    - generic [ref=f1e47]:
+      - generic [ref=f1e48]:
+        - heading "Audit the compute." [level=2] [ref=f1e49]
+        - paragraph [ref=f1e50]: Four cryptographic checks on every provider.
+      - generic [ref=f1e51]:
+        - radiogroup "Choose a provider to audit" [ref=f1e52]:
+          - radio "SolRoute Devnet Sandbox seed_solroute_sandbox 100/100" [checked] [ref=f1e53]:
+            - generic [ref=f1e55]:
+              - generic [ref=f1e56]: SolRoute Devnet Sandbox
+              - generic [ref=f1e57]: seed_solroute_sandbox
+            - generic [ref=f1e58]: 100/100
+          - radio "Google Gemini Free Tier seed_gemini_free 98/100" [ref=f1e59]:
+            - generic [ref=f1e60]:
+              - generic [ref=f1e61]: Google Gemini Free Tier
+              - generic [ref=f1e62]: seed_gemini_free
+            - generic [ref=f1e63]: 98/100
+          - radio "Groq LPU Inference seed_groq_free 97/100" [ref=f1e64]:
+            - generic [ref=f1e65]:
+              - generic [ref=f1e66]: Groq LPU Inference
+              - generic [ref=f1e67]: seed_groq_free
+            - generic [ref=f1e68]: 97/100
+          - radio "OpenRouter Free Router seed_openrouter_free 94/100" [ref=f1e69]:
+            - generic [ref=f1e70]:
+              - generic [ref=f1e71]: OpenRouter Free Router
+              - generic [ref=f1e72]: seed_openrouter_free
+            - generic [ref=f1e73]: 94/100
+        - generic [ref=f1e74]:
+          - generic [ref=f1e75]:
+            - generic [ref=f1e76]:
+              - paragraph [ref=f1e77]: Audit run
+              - paragraph [ref=f1e78]: SolRoute Devnet Sandbox
+            - generic [ref=f1e79]:
+              - paragraph [ref=f1e80]: Trust
+              - paragraph [ref=f1e81]: —/100
+          - list [ref=f1e82]:
+            - listitem [ref=f1e83]:
+              - generic [ref=f1e84]: "1"
+              - generic [ref=f1e85]: Canary armed · seed 42
+            - listitem [ref=f1e86]:
+              - generic [ref=f1e87]: "2"
+              - generic [ref=f1e88]: Probe sent to the provider endpoint
+            - listitem [ref=f1e89]:
+              - generic [ref=f1e90]: "3"
+              - generic [ref=f1e91]: Checksum 1742 matched
+            - listitem [ref=f1e92]:
+              - generic [ref=f1e93]: "4"
+              - generic [ref=f1e94]: Ed25519 receipt signed
+          - generic [ref=f1e95]:
+            - button "Run audit" [ref=f1e96]
+            - button "Simulate a prompt scraper" [ref=f1e97]
+          - paragraph [ref=f1e98]: Simulated in your browser to show the audit flow. Live results come from the gateway.
+      - generic [ref=f1e100]:
+        - article [ref=f1e101]:
+          - generic [ref=f1e102]: "01"
+          - heading "Slashes prompt scrapers" [level=3] [ref=f1e103]
+          - paragraph [ref=f1e104]: Single-use canary URLs sit inside audit prompts; one unauthorized fetch drops trust to 0/100.
+          - code [ref=f1e105]: "Canary #8f3a triggered -> Shadow Relay slashed to 0/100 (BANNED)"
+        - article [ref=f1e106]:
+          - generic [ref=f1e107]: "02"
+          - heading "Catches silent model swaps" [level=3] [ref=f1e108]
+          - paragraph [ref=f1e109]: Deterministic seed=42 probes verify exact JSON token checksums to expose quantized shadow weights.
+          - code [ref=f1e110]: assert!(checksum == 1742 && prime == 97); // Ed25519 attested
+        - article [ref=f1e111]:
+          - generic [ref=f1e112]: "03"
+          - heading "Settles per token on Solana" [level=3] [ref=f1e113]
+          - paragraph [ref=f1e114]: Atomic micro-USD credit reservations lock upfront and refund 100% if an upstream stream drops.
+          - code [ref=f1e115]: Token-2022 BurnChecked + x402 USDC · 100% 0-token error refund
+        - article [ref=f1e116]:
+          - generic [ref=f1e117]: "04"
+          - heading "Runs inside Cursor and Claude" [level=3] [ref=f1e118]
+          - paragraph [ref=f1e119]: Point any OpenAI SDK at /v1 or launch the single-binary Rust stdio MCP server locally.
+          - code [ref=f1e120]: $ cargo run -p app-mcp -> 4 verified MCP tools ready
+    - generic [ref=f1e121]:
+      - generic [ref=f1e122]:
+        - heading "Permissionless HTTPS GPU supply" [level=2] [ref=f1e123]
+        - paragraph [ref=f1e124]: Any OpenAI-compatible GPU endpoint can self-register with a Solana payout wallet. Strict SSRF guards block private IPs at the edge, and new nodes enter at 85/100 probationary trust.
+        - link "Register a GPU node" [ref=f1e125] [cursor=pointer]:
+          - /url: /studio#gpu
+      - list [ref=f1e129]:
+        - listitem [ref=f1e130]:
+          - generic [ref=f1e132]:
+            - generic [ref=f1e133]:
+              - paragraph [ref=f1e134]: SolRoute Devnet Sandbox
+              - paragraph [ref=f1e135]: seed_solroute_sandbox · zero-retention
+            - paragraph [ref=f1e136]: 100/100
+        - listitem [ref=f1e138]:
+          - generic [ref=f1e140]:
+            - generic [ref=f1e141]:
+              - paragraph [ref=f1e142]: Google Gemini Free Tier
+              - paragraph [ref=f1e143]: seed_gemini_free · zero-retention
+            - paragraph [ref=f1e144]: 98/100
+        - listitem [ref=f1e146]:
+          - generic [ref=f1e148]:
+            - generic [ref=f1e149]:
+              - paragraph [ref=f1e150]: Groq LPU Inference
+              - paragraph [ref=f1e151]: seed_groq_free · zero-retention
+            - paragraph [ref=f1e152]: 97/100
+        - listitem [ref=f1e154]:
+          - generic [ref=f1e156]:
+            - generic [ref=f1e157]:
+              - paragraph [ref=f1e158]: OpenRouter Free Router
+              - paragraph [ref=f1e159]: seed_openrouter_free · zero-retention
+            - paragraph [ref=f1e160]: 94/100
+    - generic [ref=f1e163]:
+      - heading "Questions" [level=2] [ref=f1e164]
+      - generic [ref=f1e165]:
+        - generic [ref=f1e166]:
+          - heading [level=3] [ref=f1e167]:
+            - button "How does SolRoute catch prompt logging?" [expanded] [ref=f1e168]
+          - region "How does SolRoute catch prompt logging?" [ref=f1e169]:
+            - generic [ref=f1e170]: Audit requests embed a unique single-use canary URL inside the prompt payload. Compliant zero-retention inference never fetches external links; one hit slashes the node to 0/100.
+        - heading [level=3] [ref=f1e172]:
+          - button "Do users need monthly subscriptions?" [ref=f1e173]
+        - heading [level=3] [ref=f1e175]:
+          - button "What if an upstream stream disconnects?" [ref=f1e176]
+  - contentinfo [ref=f1e177]:
+    - generic [ref=f1e178]:
+      - generic [ref=f1e179]:
+        - generic [ref=f1e180]:
+          - heading "Route verified prompts today" [level=2] [ref=f1e181]
+          - paragraph [ref=f1e182]: $0.50 Devnet compute balance ready in your browser.
+        - link "Open Studio" [ref=f1e183] [cursor=pointer]:
+          - /url: /studio
+      - paragraph [aria-hidden] [ref=f1e184]: SolRoute
+      - generic [ref=f1e185]:
+        - generic [ref=f1e186]: © 2026 SolRoute · Activated $CREDIT is non-transferable, non-refundable compute credit.
+        - generic [ref=f1e187]:
+          - link "Truth Board" [ref=f1e188] [cursor=pointer]:
+            - /url: /studio#truth
+          - link "Solana Blink" [ref=f1e189] [cursor=pointer]:
+            - /url: /api/actions/topup

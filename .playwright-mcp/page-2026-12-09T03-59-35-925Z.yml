@@ -1,0 +1,285 @@
+- generic:
+  - generic:
+    - generic [aria-hidden]:
+      - navigation [ref=f8e443]:
+        - button [ref=f8e444]
+        - button [ref=f8e445]
+        - button [ref=f8e446]
+        - button [ref=f8e447]
+        - button [ref=f8e448]
+      - main:
+        - generic:
+          - generic:
+            - heading [level=1]: Trip
+            - paragraph: Tickets, stays and what is left to pay.
+          - generic:
+            - generic: Synced
+            - button
+        - generic:
+          - generic:
+            - generic:
+              - generic:
+                - paragraph: Trip plan
+                - paragraph: $16,985
+                - paragraph: Tickets, stays and extras
+            - generic:
+              - generic:
+                - paragraph: Paid
+                - paragraph: $8,460
+                - paragraph: Booked and settled
+            - generic:
+              - generic:
+                - paragraph: Still to pay
+                - paragraph: $8,525
+                - paragraph: Plan minus paid
+            - generic:
+              - generic:
+                - paragraph: In-trip spend
+                - paragraph: $0
+                - paragraph: of $7,525 forecast
+          - generic:
+            - generic:
+              - heading [level=2]: Tickets
+              - paragraph: Each ticket is tracked on its own. Paying one does not reduce what you have saved.
+            - button [expanded]: Add ticket
+          - generic:
+            - generic:
+              - generic:
+                - generic:
+                  - paragraph: Costa Rica → Madrid
+                  - paragraph:
+                    - generic: Jul 27, 2027 → Aug 28, 2027
+                    - generic: · Round trip
+                    - generic [aria-hidden]: ·
+                    - generic: Paid
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $1,800
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $1,800
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Madrid → Ibiza
+                  - paragraph:
+                    - generic: Jul 28, 2027
+                    - generic [aria-hidden]: ·
+                    - generic: Paid
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $200
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $200
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Ibiza → Vienna
+                  - paragraph:
+                    - generic: Aug 4, 2027
+                    - generic [aria-hidden]: ·
+                    - generic: Paid
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $260
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $260
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Vienna → Bangkok
+                  - paragraph:
+                    - generic: Aug 7, 2027
+                    - generic [aria-hidden]: ·
+                    - generic: Paid
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $800
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $800
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Bangkok → Madrid
+                  - paragraph:
+                    - generic: Aug 26, 2027
+                    - generic: · Short preset returns ~Aug 24
+                    - generic [aria-hidden]: ·
+                    - generic: Paid
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $900
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $900
+                - button: Edit
+          - generic:
+            - generic:
+              - heading [level=2]: Stays
+              - paragraph: Booked nights and what they cost.
+            - button: Add stay
+          - generic:
+            - generic:
+              - generic:
+                - generic:
+                  - paragraph: Ibiza BNB
+                  - paragraph:
+                    - generic: Jul 28, 2027 → Aug 4, 2027
+                    - generic: · Ibiza
+                - generic:
+                  - paragraph: Cost
+                  - paragraph: $4,500
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $4,500
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Vienna (friend)
+                  - paragraph:
+                    - generic: Aug 4, 2027 → Aug 7, 2027
+                    - generic: · Vienna
+                - generic:
+                  - paragraph: Cost
+                  - paragraph: Free
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: —
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Bangkok (TBD)
+                  - paragraph:
+                    - generic: Aug 7, 2027 → Aug 26, 2027
+                    - generic: · Bangkok
+                    - generic: · TBD
+                - generic:
+                  - paragraph: Cost
+                  - paragraph: $1,000
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $0
+                - button: Edit
+          - generic:
+            - generic:
+              - heading [level=2]: Forecast payments
+              - paragraph: "Plan the extras: food, local transport, activities."
+            - button: Add forecast
+          - generic:
+            - generic:
+              - generic:
+                - generic:
+                  - paragraph: Spain (Ibiza) · food & transport (7 days)
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $3,000
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $0
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Austria · food & transport (3 days)
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $255
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $0
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Thailand · food & transport (19 days)
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $3,000
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $0
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Ibiza club tickets (5 nights)
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $1,000
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $0
+                - button: Edit
+              - generic:
+                - generic:
+                  - paragraph: Spain (Madrid) · food & transport (3 days)
+                - generic:
+                  - paragraph: Budget
+                  - paragraph: $270
+                - generic:
+                  - paragraph: Paid
+                  - paragraph: $0
+                - button: Edit
+          - generic:
+            - generic:
+              - heading [level=2]: In-trip spending
+              - paragraph: $0 spent of $7,525 forecast
+            - button: Log payment
+          - generic:
+            - generic:
+              - paragraph: Nothing logged yet. Log what you spend while travelling.
+    - region "Notifications alt+T"
+  - dialog "Add ticket" [ref=f8e450]:
+    - generic [ref=f8e451]:
+      - generic [ref=f8e452]:
+        - heading "Add ticket" [level=2] [ref=f8e453]
+        - paragraph [ref=f8e454]: Budget and payment are tracked separately.
+      - generic [ref=f8e455]:
+        - generic [ref=f8e456]:
+          - generic [ref=f8e457]: Route
+          - textbox "Route" [active] [ref=f8e458]
+        - generic [ref=f8e459]:
+          - generic [ref=f8e460]:
+            - generic [ref=f8e461]: Departure
+            - textbox "Departure" [ref=f8e462]
+          - generic [ref=f8e463]:
+            - generic [ref=f8e464]: Status
+            - combobox "Status" [ref=f8e465]:
+              - generic: Planned
+            - combobox [aria-hidden] [ref=f8e466]
+        - generic [ref=f8e467]:
+          - generic [ref=f8e468]:
+            - generic [ref=f8e469]: Departs
+            - textbox "Departs" [ref=f8e470]
+          - generic [ref=f8e471]:
+            - generic [ref=f8e472]: Lands
+            - textbox "Lands" [ref=f8e473]
+        - generic [ref=f8e474]:
+          - generic [ref=f8e475]:
+            - generic [ref=f8e476]: Arrival date
+            - textbox "Arrival date" [ref=f8e477]
+          - generic [ref=f8e478]:
+            - generic [ref=f8e479]: Return · empty = one-way
+            - textbox "Return · empty = one-way" [ref=f8e480]
+        - generic [ref=f8e481]:
+          - generic [ref=f8e482]:
+            - generic [ref=f8e483]: Budget · USD
+            - spinbutton "Budget · USD" [ref=f8e484]
+          - generic [ref=f8e485]:
+            - generic [ref=f8e486]: Paid · USD
+            - spinbutton "Paid · USD" [ref=f8e487]
+        - generic [ref=f8e488]:
+          - generic [ref=f8e489]: Confirmation
+          - textbox "Confirmation" [ref=f8e490]:
+            - /placeholder: Booking reference
+        - generic [ref=f8e491]:
+          - generic [ref=f8e492]: Link
+          - textbox "Link" [ref=f8e493]:
+            - /placeholder: https://
+        - generic [ref=f8e494]:
+          - generic [ref=f8e495]: Note
+          - textbox "Note" [ref=f8e496]
+      - generic [ref=f8e497]:
+        - button "Cancel" [ref=f8e498]
+        - button "Save" [ref=f8e499]
+    - button "Close" [ref=f8e500]

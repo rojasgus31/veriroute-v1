@@ -1,14 +1,14 @@
 "use client";
 
-import { createContext, useContext, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ArrowUpRight, Check, Pause, Play, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, Pause, Play } from "lucide-react";
+import { gsap, useGSAP } from "@/lib/gsap";
 import { cn } from "@/lib/utils";
 import type { ProviderRow } from "@/components/landing/data";
 import type { Tile } from "./Atlas";
 
 type Tone = "dark" | "light" | "accent";
-const IsCopy = createContext(false);
 
 const tones: Record<Tone, string> = {
   dark: "bg-[var(--ink-card)] text-[var(--ink-text)] border-[var(--ink-hair-strong)]",
@@ -16,16 +16,15 @@ const tones: Record<Tone, string> = {
   accent: "bg-[var(--ink-accent)] text-[var(--ink-accent-ink)] border-[var(--ink-accent)]",
 };
 
-function Card({ tone = "dark", href, label, children, className }: { tone?: Tone; href?: string; label?: string; children: ReactNode; className?: string }) {
-  const copy = useContext(IsCopy);
-  const base = cn("flex h-full w-full flex-col overflow-hidden rounded-[10px] border p-5", tones[tone], className);
+function Card({ tone = "dark", href, label, children }: { tone?: Tone; href?: string; label?: string; children: ReactNode }) {
+  const base = cn("flex h-full w-full flex-col justify-end overflow-hidden rounded-[10px] border p-6", tones[tone]);
   if (!href) return <div className={base}>{children}</div>;
   return (
-    <a href={href} aria-label={label} tabIndex={copy ? -1 : undefined} draggable={false} className={cn(base, "atlas-link group relative no-underline")}>
+    <a href={href} aria-label={label} draggable={false} className={cn(base, "atlas-link group relative no-underline")}>
       {children}
       <ArrowUpRight
         aria-hidden="true"
-        className="absolute right-3 top-3 size-4 opacity-40 transition-[opacity,transform] duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:opacity-100"
+        className="absolute right-4 top-4 size-5 opacity-40 transition-[opacity,transform] duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:opacity-100"
       />
     </a>
   );
@@ -33,28 +32,23 @@ function Card({ tone = "dark", href, label, children, className }: { tone?: Tone
 
 const Figure = ({ value, text }: { value: string; text: string }) => (
   <>
-    <p className="atlas-display m-0 mt-auto text-[76px] leading-[0.9]">{value}</p>
-    <p className="m-0 mt-2 text-[14px] leading-5">{text}</p>
+    <p className="atlas-display m-0 text-[76px] leading-[0.9] tabular-nums">{value}</p>
+    <p className="m-0 mt-3 text-[15px]">{text}</p>
   </>
 );
 
-const Titled = ({ title, text }: { title: string; text: string }) => (
-  <>
-    <p className="atlas-display m-0 pr-6 text-[27px] leading-[1.05]">{title}</p>
-    <p className="m-0 mt-auto text-[14px] leading-5 opacity-80">{text}</p>
-  </>
-);
+const Title = ({ children }: { children: ReactNode }) => <p className="atlas-display m-0 text-[36px] leading-[1.02]">{children}</p>;
 
 function Headline() {
   return (
-    <div className="flex h-full w-full flex-col justify-center rounded-[10px] border border-[var(--ink-hair-strong)] bg-[var(--ink-page)] p-7 lg:p-10">
-      <h1 className="atlas-display m-0 text-balance text-[46px] font-normal leading-[0.98] text-[var(--ink-text)] lg:text-[62px]">
-        Call any AI model. Know the provider is <em className="text-[var(--ink-accent)]">honest.</em>
+    <div className="flex h-full w-full flex-col justify-center rounded-[10px] border border-[var(--ink-hair-strong)] bg-[var(--ink-page)] p-7 lg:p-11">
+      <h1 className="atlas-display m-0 text-balance text-[44px] font-normal leading-[0.98] text-[var(--ink-text)] lg:text-[64px]">
+        Call any AI model. Know the provider is <span className="text-[var(--ink-accent)]">honest</span>
       </h1>
-      <p className="m-0 mt-5 max-w-[26rem] text-[16px] leading-[1.55] text-[var(--ink-text-2)] lg:text-[17px]">
-        One API for many AI models. We check that a provider will not keep your prompt and is running the model it advertises.
+      <p className="m-0 mt-5 max-w-[24rem] text-[17px] leading-[1.55] text-[var(--ink-text-2)]">
+        We check every provider before it answers you. Start with $0.50 of test credit
       </p>
-      <div className="mt-6 flex flex-wrap items-center gap-3">
+      <div className="mt-8 flex flex-wrap items-center gap-3">
         <a href="/studio" draggable={false} className="atlas-button inline-flex h-11 items-center rounded-lg bg-[var(--ink-accent)] px-5 text-[15px] font-medium text-[var(--ink-accent-ink)]">
           Send your first request
         </a>
@@ -62,221 +56,119 @@ function Headline() {
           See how it works
         </a>
       </div>
-      <p className="m-0 mt-5 font-mono text-[12.5px] text-[var(--ink-text-2)]">Solana devnet · 3% fee · $0.50 test credit</p>
     </div>
   );
 }
 
 const lanes = [
-  { label: "SolRoute Devnet", score: 100, y: 70, d: "M 330 180 C 385 180, 385 70, 440 70" },
-  { label: "Google Gemini", score: 98, y: 180, d: "M 330 180 L 440 180" },
-  { label: "Groq LPU", score: 97, y: 290, d: "M 330 180 C 385 180, 385 290, 440 290" },
+  { label: "SolRoute", y: 70, d: "M 120 180 L 330 180 C 385 180, 385 70, 420 70" },
+  { label: "Gemini", y: 180, d: "M 120 180 L 420 180" },
+  { label: "Groq", y: 290, d: "M 120 180 L 330 180 C 385 180, 385 290, 420 290" },
 ];
+
+/* One request at a time: each lane gets a 2.4 s turn in a 7.2 s cycle. */
+const LANE_MOTION = 2.0;
+const LANE_PAUSE = 0.4;
+const CYCLE = LANE_MOTION + LANE_PAUSE;
 
 function Router() {
   const svg = useRef<SVGSVGElement>(null);
+  const dots = useRef<SVGCircleElement[]>([]);
+  const glows = useRef<SVGRectElement[]>([]);
+  const tl = useRef<gsap.core.Timeline | null>(null);
   const [paused, setPaused] = useState(false);
+  const { contextSafe } = useGSAP({ scope: svg });
+
+  const startAnimation = contextSafe(() => {
+    tl.current = gsap.timeline({ repeat: -1 });
+
+    // Three lanes with start → checks → provider motion + glow on provider box
+    const moves = [
+      { start: { x: 120, y: 180 }, end: { x: 420, y: 70 }, delay: 0 },
+      { start: { x: 120, y: 180 }, end: { x: 420, y: 180 }, delay: CYCLE },
+      { start: { x: 120, y: 180 }, end: { x: 420, y: 290 }, delay: CYCLE * 2 },
+    ];
+
+    moves.forEach((move, i) => {
+      tl.current!.to(dots.current[i], { attr: { cx: move.end.x, cy: move.end.y }, duration: LANE_MOTION, ease: "power1.inOut" }, move.delay);
+      tl.current!.to(dots.current[i], { attr: { opacity: 0 }, duration: 0.2 }, `${move.delay}+=${LANE_MOTION}`);
+      tl.current!.set(dots.current[i], { attr: { cx: move.start.x, cy: move.start.y, opacity: 0 } }, `${move.delay}+=${LANE_MOTION + LANE_PAUSE}`);
+
+      // Glow the provider box during motion
+      tl.current!.to(glows.current[i], { attr: { opacity: 0 }, duration: 0.1 }, move.delay);
+      tl.current!.to(glows.current[i], { attr: { opacity: 1 }, duration: 0.1 }, `${move.delay}+=${LANE_MOTION * 0.8}`);
+      tl.current!.to(glows.current[i], { attr: { opacity: 0 }, duration: 0.1 }, `${move.delay}+=${LANE_MOTION}`);
+    });
+  });
+
   const toggle = () => {
-    if (paused) svg.current?.unpauseAnimations();
-    else svg.current?.pauseAnimations();
-    setPaused(!paused);
+    if (tl.current) {
+      tl.current.paused(!tl.current.paused());
+      setPaused(!paused);
+    }
   };
+
+  // Start animation on mount
+  useEffect(() => {
+    startAnimation();
+  }, [startAnimation]);
+
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-[10px] border border-[var(--ink-hair-strong)] bg-[var(--ink-page)]">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--ink-hair)] pl-4 pr-2">
-        <p className="m-0 truncate font-mono text-[12.5px] text-[var(--ink-text)]">POST /v1/chat/completions</p>
-        <button
-          type="button"
-          onClick={toggle}
-          aria-label={paused ? "Play diagram" : "Pause diagram"}
-          className="flex size-8 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-[var(--ink-text-2)] hover:bg-[var(--ink-raised)]"
-        >
-          {paused ? <Play className="size-3.5" aria-hidden="true" /> : <Pause className="size-3.5" aria-hidden="true" />}
-        </button>
-      </div>
-
-      <div className="flex min-h-0 flex-1 items-center px-4 py-2">
-        <svg ref={svg} viewBox="0 20 560 320" className="block h-full w-full" role="img" aria-label="Your request enters the router and goes to a provider that passed both checks">
-          <path d="M 120 180 L 200 180" fill="none" stroke="var(--ink-hair-strong)" strokeWidth="1.5" />
-          {lanes.map((l) => (
-            <path key={l.label} d={l.d} fill="none" stroke="var(--ink-hair-strong)" strokeWidth="1.5" />
-          ))}
-          <circle className="atlas-pulse" r="4" fill="var(--ink-accent)">
-            <animateMotion dur="2.6s" repeatCount="indefinite" path="M 120 180 L 200 180" />
-          </circle>
-          {lanes.map((l, i) => (
-            <circle key={l.label} className="atlas-pulse" r="4" fill="var(--ink-accent)">
-              <animateMotion dur="2.6s" begin={`${i * 0.35 - 2.1}s`} repeatCount="indefinite" path={l.d} />
-            </circle>
-          ))}
-          <rect x="0" y="146" width="120" height="68" rx="12" fill="var(--ink-raised)" stroke="var(--ink-hair-strong)" />
-          <text x="16" y="175" fill="var(--ink-text)" fontSize="16" fontFamily="var(--sans)" fontWeight="500">request</text>
-          <text x="16" y="197" fill="var(--ink-text-2)" fontSize="13" fontFamily="var(--mono)">your prompt</text>
-          <rect x="200" y="130" width="130" height="100" rx="14" fill="var(--ink-card)" stroke="var(--ink-accent)" />
-          <text x="216" y="166" fill="var(--ink-text)" fontSize="16" fontFamily="var(--sans)" fontWeight="500">router</text>
-          <text x="216" y="189" fill="var(--ink-text-2)" fontSize="13" fontFamily="var(--mono)">checks first</text>
-          <text x="216" y="210" fill="var(--ink-accent)" fontSize="13" fontFamily="var(--mono)">leak check on</text>
-          {lanes.map((l) => (
-            <g key={l.label}>
-              <rect x="440" y={l.y - 28} width="119" height="56" rx="10" fill="var(--ink-card)" stroke="var(--ink-hair-strong)" />
-              <text x="450" y={l.y - 4} fill="var(--ink-text)" fontSize="12.5" fontFamily="var(--sans)" fontWeight="500">{l.label}</text>
-              <text x="450" y={l.y + 17} fill="var(--ink-accent)" fontSize="13" fontFamily="var(--mono)">{l.score}/100</text>
-            </g>
-          ))}
-        </svg>
-      </div>
-
-      <p className="m-0 flex shrink-0 items-center gap-3 border-t border-[var(--ink-hair)] px-4 py-3 font-mono text-[12.5px] text-[var(--ink-text)]">
-        <span className="flex size-5 items-center justify-center rounded-full bg-[var(--ink-accent)] text-[var(--ink-accent-ink)]">
-          <Check className="size-3" strokeWidth={3} aria-hidden="true" />
-        </span>
-        Signed receipt · charged $0.0004
-      </p>
-    </div>
-  );
-}
-
-function LeakCheck() {
-  const [paused, setPaused] = useState(false);
-  return (
-    <div data-paused={paused} className="atlas-loop flex h-full w-full flex-col rounded-[10px] border border-[var(--ink-hair-strong)] bg-[var(--ink-raised)] p-5">
-      <div className="flex items-center justify-between gap-3">
-        <p className="atlas-display m-0 text-[24px] leading-none text-[var(--ink-text)]">Privacy leak check</p>
-        <button
-          type="button"
-          onClick={() => setPaused(!paused)}
-          aria-label={paused ? "Play leak check" : "Pause leak check"}
-          className="flex size-8 cursor-pointer items-center justify-center rounded-md border border-[var(--ink-hair-strong)] bg-transparent p-0 text-[var(--ink-text-2)]"
-        >
-          {paused ? <Play className="size-3.5" aria-hidden="true" /> : <Pause className="size-3.5" aria-hidden="true" />}
-        </button>
-      </div>
-      <ol className="m-0 mt-auto grid list-none gap-2.5 p-0 text-[14px] text-[var(--ink-text)]">
-        {["Tracer hidden in your prompt", "Answer matched the real model", "Nobody opened the tracer"].map((s, i) => (
-          <li key={s} className="atlas-step flex items-center gap-2.5" style={{ animationDelay: `${i * 0.6}s` }}>
-            <ShieldCheck className="size-4 text-[var(--ink-accent)]" aria-hidden="true" />
-            {s}
-          </li>
+    <div className="relative flex h-full w-full items-center overflow-hidden rounded-[10px] border border-[var(--ink-hair-strong)] bg-[var(--ink-page)] px-6">
+      <svg ref={svg} viewBox="0 20 560 320" className="block h-full w-full" role="img" aria-label="One request at a time goes through the checks to a provider">
+        {lanes.map((l) => (
+          <path key={l.label} d={l.d} fill="none" stroke="var(--ink-hair-strong)" strokeWidth="1.5" />
         ))}
-      </ol>
+
+        {lanes.map((l, i) => (
+          <circle key={l.label} ref={(el) => { if (el) dots.current[i] = el; }} className="atlas-pulse" r="5" fill="var(--ink-accent)" cx="120" cy="180" opacity="0" />
+        ))}
+
+        <rect x="0" y="152" width="124" height="56" rx="12" fill="var(--ink-raised)" stroke="var(--ink-hair-strong)" />
+        <text x="62" y="186" textAnchor="middle" fill="var(--ink-text)" fontSize="16" fontFamily="var(--sans)">Your prompt</text>
+        <rect x="200" y="146" width="116" height="68" rx="14" fill="var(--ink-card)" stroke="var(--ink-accent)" />
+        <text x="258" y="186" textAnchor="middle" fill="var(--ink-text)" fontSize="16" fontFamily="var(--sans)" fontWeight="500">Checks</text>
+
+        {lanes.map((l, i) => (
+          <g key={l.label}>
+            <rect x="420" y={l.y - 26} width="138" height="52" rx="12" fill="var(--ink-card)" stroke="var(--ink-hair-strong)" />
+            <rect ref={(el) => { if (el) glows.current[i] = el; }} x="420" y={l.y - 26} width="138" height="52" rx="12" fill="none" stroke="var(--ink-accent)" strokeWidth="2" opacity="0" />
+            <text x="489" y={l.y + 6} textAnchor="middle" fill="var(--ink-text)" fontSize="16" fontFamily="var(--sans)">{l.label}</text>
+          </g>
+        ))}
+      </svg>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={paused ? "Play diagram" : "Pause diagram"}
+        className="absolute bottom-3 right-3 flex size-8 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-[var(--ink-muted)] hover:bg-[var(--ink-raised)] hover:text-[var(--ink-text)]"
+      >
+        {paused ? <Play className="size-3.5" aria-hidden="true" /> : <Pause className="size-3.5" aria-hidden="true" />}
+      </button>
     </div>
   );
 }
-
-const PERIOD = 2600;
-const GAP = 26;
-const TALL = 1430;
 
 export function buildTiles(providers: ProviderRow[]): Tile[] {
-  const provider = (p: ProviderRow) => (
-    <Card href="#providers" label={`${p.name}, score ${p.trust_score} of 100`}>
-      <p className="m-0 pr-6 text-[14px] font-medium leading-5">{p.name}</p>
-      <p className={cn("atlas-display m-0 mt-auto text-[68px] leading-[0.9]", p.canary_breached ? "text-[var(--ink-danger)]" : "text-[var(--ink-accent)]")}>
-        {p.trust_score}
-      </p>
-      <p className="m-0 mt-2 text-[13px] text-[var(--ink-text-2)]">{p.canary_breached ? "Kept a prompt. Removed." : "No leak found"}</p>
-    </Card>
-  );
-
-  const cards: Record<string, ReactNode> = {
-    headline: <Headline />,
-    router: <Router />,
-    leak: <LeakCheck />,
-    sdk: (
-      <Card href="#connect" label="Connect your code">
-        <p className="atlas-display m-0 text-[27px] leading-none">Change one line</p>
-        <pre className="m-0 mt-auto font-mono text-[13px] leading-6 text-[var(--ink-text-2)]">{`const client = new OpenAI({\n  baseURL: ".../v1",\n});`}</pre>
-      </Card>
-    ),
-    fee: <Card tone="accent"><Figure value="3%" text="protocol fee on each request" /></Card>,
-    model: (
-      <Card tone="light" href="#checks" label="Model authenticity check">
-        <Titled title="Catches a cheaper model in disguise" text="We ask a question whose exact answer we already know." />
-      </Card>
-    ),
-    credit: <Card><Figure value="$0.50" text="of test credit in your browser" /></Card>,
-    zero: <Card tone="light" href="#checks" label="Score after a prompt leak is zero"><Figure value="0" text="score after one prompt leak" /></Card>,
-    billing: (
-      <Card href="#faq" label="Billing questions">
-        <Titled title="No subscription" text="You pay per request. What you do not use comes back." />
-      </Card>
-    ),
-    newnode: <Card tone="accent" href="#providers" label="New providers start at 85"><Figure value="85" text="where a new provider starts" /></Card>,
-    editor: (
-      <Card tone="light" href="#connect" label="Use it inside Cursor and Claude">
-        <Titled title="Inside Cursor and Claude" text="Run the local server and call the same checked providers." />
-      </Card>
-    ),
-    host: (
-      <Card href="/studio#gpu" label="List your GPU">
-        <Titled title="List your GPU" text="An OpenAI-compatible endpoint and a Solana wallet." />
-      </Card>
-    ),
-    truth: (
-      <Card tone="accent" href="/studio#truth" label="Open the Truth Board">
-        <Titled title="Truth Board" text="Every provider score, in the open." />
-      </Card>
-    ),
-  };
-  const ids = providers.slice(0, 4).map((p, i) => {
-    cards[`p${i}`] = provider(p);
-    return `p${i}`;
-  });
-  const p = (i: number) => ids[i % ids.length];
-
-  const desktop = new Map<string, Tile["d"]>();
-  const mobile = new Map<string, Tile["m"]>();
-  const order: [string, string][] = []; // [tile id, card]
-  const seen = new Set<string>();
-  const add = (card: string) => {
-    const id = seen.has(card) ? `${card}-copy-${order.length}` : card;
-    seen.add(card);
-    order.push([id, card]);
-    return id;
-  };
-
-  // Desktop: four rows, each exactly one world wide, so there are no holes when you pan.
-  const row = (y: number, h: number, from: number, items: [string, number, string?][]) => {
-    const fixed = items.filter(([, w]) => w > 500);
-    const free = PERIOD - items.length * GAP - fixed.reduce((n, [, w]) => n + w, 0);
-    const flex = items.reduce((n, [, w]) => n + (w > 500 ? 0 : w), 0);
-    let x = from;
-    for (const [card, base, under] of items) {
-      const w = base > 500 ? base : (base * free) / flex;
-      const half = (h - GAP) / 2;
-      const id = add(card);
-      desktop.set(id, [x, y, w, under ? half : h]);
-      if (under) desktop.set(add(under), [x, y + half + GAP, w, half]);
-      x += w + GAP;
-    }
-  };
-  row(-430, 214, -640, [["sdk", 356], ["fee", 220], ["model", 326], ["credit", 300], ["editor", 326], [p(0), 250], ["host", 326]]);
-  row(-190, 400, -648, [["headline", 590], ["router", 676], [p(1), 300, "newnode"], ["truth", 300, p(2)], [p(3), 300, "fee"]]);
-  row(236, 220, -648, [["billing", 340], ["zero", 226], ["leak", 400], [p(0), 252], ["host", 300], ["credit", 240], ["model", 326]]);
-  row(482, 214, -820, [["editor", 326], ["truth", 300], ["sdk", 356], [p(2), 250], ["billing", 326], ["zero", 240], [p(1), 250]]);
-
-  // Phones: three columns, each exactly one world tall.
-  const column = (x: number, y: number, items: [string, number][]) => {
-    const fixed = items.filter(([, h]) => h > 250);
-    const free = TALL - items.length * 24 - fixed.reduce((n, [, h]) => n + h, 0);
-    const flex = items.reduce((n, [, h]) => n + (h > 250 ? 0 : h), 0);
-    let at = y;
-    for (const [card, base] of items) {
-      const h = base > 250 ? base : (base * free) / flex;
-      const id = order.find(([id, c]) => c === card && !mobile.has(id))?.[0] ?? add(card);
-      mobile.set(id, [x, at, 342, h]);
-      at += h + 24;
-    }
-  };
-  column(-171, -330, [["headline", 480], ["router", 270], ["leak", 220], [p(0), 190], ["model", 190]]);
-  column(195, -300, [["sdk", 200], ["zero", 200], ["billing", 200], [p(1), 200], ["newnode", 200], ["editor", 200], ["truth", 200]]);
-  column(-537, -420, [["fee", 200], ["credit", 200], ["host", 200], [p(2), 200], [p(3), 200], ["model", 200], ["sdk", 200]]);
-
-  return order.map(([id, card]) => ({
-    id,
-    d: desktop.get(id),
-    m: mobile.get(id),
-    node: <IsCopy.Provider value={id !== card}>{cards[card]}</IsCopy.Provider>,
-    copy: id !== card,
-  }));
+  const top = providers[0];
+  // [id, desktop rect, phone rect, node]
+  const layout: [string, Tile["d"], Tile["m"], ReactNode][] = [
+    ["headline", [-648, -196, 590, 392], [-171, -340, 342, 456], <Headline key="h" />],
+    ["router", [-34, -196, 676, 392], [-171, 138, 342, 250], <Router key="r" />],
+    ["model", [-500, -430, 300, 208], [-171, 410, 342, 180],
+      <Card key="m" tone="light" href="#checks" label="Real model check"><Title>Real model check</Title></Card>],
+    ["fee", [40, -430, 240, 208], [-537, -330, 342, 200], <Card key="f"><Figure value="3%" text="fee per request" /></Card>],
+    ["connect", [700, -430, 340, 208], [195, -100, 342, 200],
+      <Card key="c" href="#connect" label="Connect your code"><Title>Change one line of code</Title></Card>],
+    ["leak", [-300, 220, 300, 196], [-171, -548, 342, 184],
+      <Card key="l" tone="accent" href="#checks" label="Privacy leak check"><Title>Privacy leak check</Title></Card>],
+    ["credit", [330, 220, 260, 196], [195, -330, 342, 200], <Card key="cr"><Figure value="$0.50" text="free test credit" /></Card>],
+    ["top", [700, -196, 270, 220], [-537, -100, 342, 200],
+      <Card key="t" href="#providers" label={`Top provider scores ${top.trust_score} of 100`}><Figure value={String(top.trust_score)} text="top provider score" /></Card>],
+    ["truth", [-1040, -196, 310, 220], [195, 130, 342, 200],
+      <Card key="tr" tone="light" href="/studio#truth" label="Open the Truth Board"><Title>Truth Board</Title></Card>],
+    ["host", [-940, 220, 300, 196], [-537, 130, 342, 200],
+      <Card key="ho" href="/studio#gpu" label="List your GPU"><Title>List your GPU</Title></Card>],
+  ];
+  return layout.map(([id, d, m, node]) => ({ id, d, m, node }));
 }
