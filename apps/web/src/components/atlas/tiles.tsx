@@ -90,12 +90,11 @@ function Router() {
     ];
 
     moves.forEach((move, i) => {
-      tl.current!.to(dots.current[i], { attr: { cx: move.end.x, cy: move.end.y }, duration: LANE_MOTION, ease: "power1.inOut" }, move.delay);
+      tl.current!.to(dots.current[i], { attr: { cx: move.end.x, cy: move.end.y, opacity: 1 }, duration: LANE_MOTION, ease: "power1.inOut" }, move.delay);
       tl.current!.to(dots.current[i], { attr: { opacity: 0 }, duration: 0.2 }, `${move.delay}+=${LANE_MOTION}`);
       tl.current!.set(dots.current[i], { attr: { cx: move.start.x, cy: move.start.y, opacity: 0 } }, `${move.delay}+=${LANE_MOTION + LANE_PAUSE}`);
 
       // Glow the provider box during motion
-      tl.current!.to(glows.current[i], { attr: { opacity: 0 }, duration: 0.1 }, move.delay);
       tl.current!.to(glows.current[i], { attr: { opacity: 1 }, duration: 0.1 }, `${move.delay}+=${LANE_MOTION * 0.8}`);
       tl.current!.to(glows.current[i], { attr: { opacity: 0 }, duration: 0.1 }, `${move.delay}+=${LANE_MOTION}`);
     });
