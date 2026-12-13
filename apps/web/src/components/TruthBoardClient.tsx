@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { SunRouteLogo } from "@/components/SunRouteLogo";
 
 type ViewKey = "chat" | "truth" | "gpu" | "credits";
 
@@ -382,11 +383,7 @@ export function TruthBoardClient() {
             }}
           >
             <a href="/" style={{ display: "inline-flex", alignItems: "center", gap: 9, color: "var(--text)", fontWeight: 600, fontSize: 16 }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M4.85 12.88A7.2 7.2 0 0 1 12.88 4.85M19.15 11.12A7.2 7.2 0 0 1 11.12 19.15" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-                <path d="M5.5 18.5 18.5 5.5" stroke="var(--emerald)" strokeWidth="2.1" strokeLinecap="round" />
-                <path d="M5.8 13.8 13.8 5.8M10.2 18.2 18.2 10.2" stroke="var(--emerald)" strokeWidth="1.8" strokeLinecap="round" />
-              </svg>
+              <SunRouteLogo size={24} />
               SunRoute
             </a>
             <span style={{ fontFamily: "var(--mono)", fontSize: 11, padding: "2px 7px", borderRadius: 99, background: "var(--emerald-dim)", color: "var(--emerald)" }}>
