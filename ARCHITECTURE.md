@@ -49,7 +49,7 @@ The repository splits cleanly into a **6-crate pure Rust backend** (`crates/*`) 
 
 | Module | Role & Key Responsibilities |
 | :--- | :--- |
-| `crates/app-config` | Single-source brand, cluster, and economic configuration (`BrandConfig`: `SunRoute`, `SUNR`, `USDC`, `sunroute.so`, `routing_fee_bps = 300`, `devnet` / `mainnet-beta`, integer micro-USD conversion helpers with zero floating-point drift). |
+| `crates/app-config` | Single-source brand, cluster, and economic configuration (`BrandConfig`: `SunRoute`, `SUNR`, `USDC`, `sunroute.xyz`, `routing_fee_bps = 300`, `devnet` / `mainnet-beta`, integer micro-USD conversion helpers with zero floating-point drift). |
 | `crates/app-db` | Embedded SQLite database (`rusqlite` bundled, WAL journal mode, foreign keys enforced). Manages 7 tables: `providers`, `provider_models`, `api_keys`, `credit_reservations`, `processed_signatures`, `canary_runs`, and `points_ledger`. |
 | `crates/app-providers` | Permissionless GPU supply registry (`register_external_provider`), strict SSRF & TLS validator (`validate_provider_endpoint` blocking loopback, link-local cloud metadata, and RFC1918 private IPs), `$0` Devnet & Mainnet seed catalogs, and trust-weighted route selection (`select_best_route_from_db`). |
 | `crates/app-solana` | Isolated `AuthoritySigner` (Ed25519 signing without exposing raw private key bytes), `x402` HTTP 402 payment challenge builder, on-chain USDC `transferChecked` & SPL Token-2022 `burnChecked` RPC parsers, monotonic off-chain Solana Payment Channel voucher verifier (`sunroute:channel:v1`), and signed audit attestations (`sunroute.provider_audit.v1`). |
@@ -94,4 +94,4 @@ Vercel's [Hobby Plan](https://vercel.com/docs/plans/hobby) hosts Next.js 15 glob
 4. Expand **Environment Variables** and add:
    - `NEXT_PUBLIC_GATEWAY_URL` = your full Render gateway URL from Step 1 (including the `https` scheme and no trailing slash)
    - `NEXT_PUBLIC_BRAND_NAME` = `SunRoute`
-5. Click **Deploy**. In ~60 seconds Vercel publishes your live site (and you can attach `sunroute.so` anytime under **Settings -> Domains**). Every future `git push origin main` redeploys both frontend and backend automatically.
+5. Click **Deploy**. In ~60 seconds Vercel publishes your live site (and you can attach `sunroute.xyz` anytime under **Settings -> Domains**). Every future `git push origin main` redeploys both frontend and backend automatically.

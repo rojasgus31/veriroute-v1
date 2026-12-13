@@ -77,7 +77,7 @@ pub fn get_brand_config_from_map(env: &HashMap<String, String>) -> BrandConfig {
     let app_name = non_empty("APP_BRAND_NAME", "SunRoute");
     let main_token_symbol = non_empty("APP_TOKEN_SYMBOL", "SUNR");
     let credit_token_symbol = non_empty("APP_CREDIT_SYMBOL", "USDC");
-    let domain = non_empty("APP_DOMAIN", "sunroute.so");
+    let domain = non_empty("APP_DOMAIN", "sunroute.xyz");
 
     let solana_cluster = match env.get("SOLANA_CLUSTER").map(|s| s.trim()) {
         Some("mainnet-beta") => SolanaCluster::MainnetBeta,

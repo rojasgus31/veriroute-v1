@@ -18,6 +18,6 @@ services:
       - key: APP_CREDIT_SYMBOL
         value: USDC
       - key: APP_DOMAIN
-        value: sunroute.so
+        value: sunroute.xyz
       - key: DATABASE_PATH
         value: /tmp/sunroute.db

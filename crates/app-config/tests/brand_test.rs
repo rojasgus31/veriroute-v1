@@ -12,7 +12,7 @@ fn defaults_to_sunroute_devnet_zero_cost_mode_with_300_bps_fee() {
     assert_eq!(cfg.app_name, "SunRoute");
     assert_eq!(cfg.main_token_symbol, "SUNR");
     assert_eq!(cfg.credit_token_symbol, "USDC");
-    assert_eq!(cfg.domain, "sunroute.so");
+    assert_eq!(cfg.domain, "sunroute.xyz");
     assert_eq!(cfg.solana_cluster, SolanaCluster::Devnet);
     assert!(cfg.free_tier_demo_mode);
     assert_eq!(cfg.routing_fee_bps, 300);

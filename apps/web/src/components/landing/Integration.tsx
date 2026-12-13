@@ -12,7 +12,7 @@ const snippets = {
     code: `import OpenAI from "openai";
 
 const client = new OpenAI({
-  baseURL: "https://<your-sunroute-host>/v1",
+  baseURL: "https://sunroute.xyz/v1",
   apiKey: process.env.SUNROUTE_KEY,
 });
 

@@ -3,7 +3,7 @@ import "./globals.css";
 import { faqs } from "@/components/landing/data";
 
 const brandName = process.env.NEXT_PUBLIC_BRAND_NAME || "SunRoute";
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || ["https", "://sunroute.xyz"].join("");
 
 const title = `${brandName} — one API for AI models you can check`;
 const description =
