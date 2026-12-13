@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::SolanaError;
 
+pub const SYSTEM_PROGRAM_ID: &str = "11111111111111111111111111111111";
 pub const SPL_TOKEN_PROGRAM_ID: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 pub const SPL_TOKEN_2022_PROGRAM_ID: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
@@ -17,13 +18,15 @@ pub const DEVNET_USDC_MINT: &str = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU
 pub const MAINNET_USDC_MINT: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1";
 
 pub const DEFAULT_DEVNET_CREDIT_MINT: &str = "CrEd1t2022DevnetM1nt11111111111111111111111";
-pub const DEFAULT_DEVNET_TREASURY_USDC_ATA: &str = "TrEaSuRyUsDcAta1111111111111111111111111111";
+pub const DEFAULT_DEVNET_TREASURY_WALLET: &str = "6cGXszer5keoaWm8Co5G9f4KGBThuGz4NsKTqYij1emg";
+pub const DEFAULT_DEVNET_TREASURY_USDC_ATA: &str = "6FLzR1MfsZyBGwKTfTxt4b6MPKuXTw4qiWfuNUfeSLNG";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SolanaSettlementConfig {
     pub rpc_url: String,
     pub credit_mint: String,
     pub usdc_mint: String,
+    pub treasury_wallet: Option<String>,
     pub treasury_usdc_account: String,
 }
 
@@ -35,11 +38,20 @@ impl SolanaSettlementConfig {
             SolanaCluster::MainnetBeta => ("api.mainnet-beta.solana.com", MAINNET_USDC_MINT),
         };
 
+        let treasury_usdc_account = crate::tx_builder::derive_associated_token_address(
+            DEFAULT_DEVNET_TREASURY_WALLET,
+            usdc_mint,
+            SPL_TOKEN_PROGRAM_ID,
+        )
+        .map(|(ata, _)| ata)
+        .unwrap_or_else(|_| DEFAULT_DEVNET_TREASURY_USDC_ATA.to_string());
+
         Self {
             rpc_url: format!("{scheme}://{rpc_host}"),
             credit_mint: DEFAULT_DEVNET_CREDIT_MINT.to_string(),
             usdc_mint: usdc_mint.to_string(),
-            treasury_usdc_account: DEFAULT_DEVNET_TREASURY_USDC_ATA.to_string(),
+            treasury_wallet: Some(DEFAULT_DEVNET_TREASURY_WALLET.to_string()),
+            treasury_usdc_account,
         }
     }
 
@@ -58,11 +70,40 @@ impl SolanaSettlementConfig {
         if let Ok(v) = std::env::var("USDC_TOKEN_MINT") {
             if !v.trim().is_empty() {
                 cfg.usdc_mint = v.trim().to_string();
+                if let Some(ref tw) = cfg.treasury_wallet {
+                    if let Ok((ata, _)) = crate::tx_builder::derive_associated_token_address(
+                        tw,
+                        &cfg.usdc_mint,
+                        SPL_TOKEN_PROGRAM_ID,
+                    ) {
+                        cfg.treasury_usdc_account = ata;
+                    }
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("TREASURY_USDC_WALLET") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                cfg.treasury_wallet = Some(trimmed.to_string());
+                if let Ok((ata, _)) = crate::tx_builder::derive_associated_token_address(
+                    trimmed,
+                    &cfg.usdc_mint,
+                    SPL_TOKEN_PROGRAM_ID,
+                ) {
+                    cfg.treasury_usdc_account = ata;
+                }
             }
         }
         if let Ok(v) = std::env::var("TREASURY_USDC_ACCOUNT") {
-            if !v.trim().is_empty() {
-                cfg.treasury_usdc_account = v.trim().to_string();
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                cfg.treasury_usdc_account = trimmed.to_string();
+                if std::env::var("TREASURY_USDC_WALLET")
+                    .map(|w| w.trim().is_empty())
+                    .unwrap_or(true)
+                {
+                    cfg.treasury_wallet = None;
+                }
             }
         }
         cfg
@@ -270,6 +311,21 @@ pub trait SolanaRpcVerifier: Send + Sync {
         expected_usdc_mint: &'a str,
         expected_destination_ata: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<VerifiedTransferEvent, SolanaError>> + Send + 'a>>;
+
+    fn fetch_latest_blockhash<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<String, SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Ok(SYSTEM_PROGRAM_ID.to_string()) })
+    }
+
+    fn preflight_usdc_topup<'a>(
+        &'a self,
+        _payer_wallet: &'a str,
+        _payer_usdc_ata: &'a str,
+        _required_micros: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<(), SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Ok(()) })
+    }
 }
 
 pub struct JsonRpcSolanaVerifier {
@@ -289,19 +345,12 @@ impl JsonRpcSolanaVerifier {
         }
     }
 
-    async fn fetch_parsed_tx(&self, tx_signature: &str) -> Result<Value, SolanaError> {
+    async fn rpc_call(&self, method: &str, params: Value) -> Result<Value, SolanaError> {
         let req_body = json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "getTransaction",
-            "params": [
-                tx_signature,
-                {
-                    "encoding": "jsonParsed",
-                    "commitment": "confirmed",
-                    "maxSupportedTransactionVersion": 0
-                }
-            ]
+            "method": method,
+            "params": params,
         });
 
         let resp = self
@@ -328,15 +377,32 @@ impl JsonRpcSolanaVerifier {
             return Err(SolanaError::RpcError(err.to_string()));
         }
 
-        payload
-            .get("result")
-            .filter(|r| !r.is_null())
-            .cloned()
-            .ok_or_else(|| {
-                SolanaError::TransactionNotFound(format!(
-                    "signature {tx_signature} not found at confirmed commitment"
-                ))
-            })
+        Ok(payload.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    async fn fetch_parsed_tx(&self, tx_signature: &str) -> Result<Value, SolanaError> {
+        let params = json!([
+            tx_signature,
+            {
+                "encoding": "jsonParsed",
+                "commitment": "confirmed",
+                "maxSupportedTransactionVersion": 0
+            }
+        ]);
+
+        for attempt in 0..12 {
+            let result = self.rpc_call("getTransaction", params.clone()).await?;
+            if !result.is_null() {
+                return Ok(result);
+            }
+            if attempt < 11 {
+                tokio::time::sleep(Duration::from_millis(650)).await;
+            }
+        }
+
+        Err(SolanaError::TransactionNotFound(format!(
+            "signature {tx_signature} not found at confirmed commitment"
+        )))
     }
 }
 
@@ -361,6 +427,69 @@ impl SolanaRpcVerifier for JsonRpcSolanaVerifier {
         Box::pin(async move {
             let tx_json = self.fetch_parsed_tx(tx_signature).await?;
             parse_json_parsed_usdc_transfer_tx(&tx_json, expected_usdc_mint, expected_destination_ata)
+        })
+    }
+
+    fn fetch_latest_blockhash<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<String, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let res = self
+                .rpc_call("getLatestBlockhash", json!([{ "commitment": "confirmed" }]))
+                .await?;
+            res.get("value")
+                .and_then(|v| v.get("blockhash"))
+                .and_then(|b| b.as_str())
+                .map(ToOwned::to_owned)
+                .ok_or_else(|| {
+                    SolanaError::RpcError("missing blockhash in getLatestBlockhash RPC response".to_string())
+                })
+        })
+    }
+
+    fn preflight_usdc_topup<'a>(
+        &'a self,
+        payer_wallet: &'a str,
+        payer_usdc_ata: &'a str,
+        required_micros: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<(), SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let sol_res = self
+                .rpc_call("getBalance", json!([payer_wallet, { "commitment": "confirmed" }]))
+                .await?;
+            let lamports = sol_res.get("value").and_then(|v| v.as_u64()).unwrap_or(0);
+            if lamports < 10_000 {
+                return Err(SolanaError::InvalidInstruction(format!(
+                    "Wallet {payer_wallet} has 0 Devnet SOL for transaction fees. Request free Devnet SOL at faucet.solana.com first."
+                )));
+            }
+
+            let req_usd = (required_micros as f64) / 1_000_000.0;
+            let tok_res = self
+                .rpc_call(
+                    "getTokenAccountBalance",
+                    json!([payer_usdc_ata, { "commitment": "confirmed" }]),
+                )
+                .await;
+
+            let available_micros: u64 = match tok_res {
+                Ok(val) => val
+                    .get("value")
+                    .and_then(|v| v.get("amount"))
+                    .and_then(|a| a.as_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0),
+                Err(_) => 0,
+            };
+
+            if available_micros < required_micros {
+                let have_usd = (available_micros as f64) / 1_000_000.0;
+                return Err(SolanaError::InvalidInstruction(format!(
+                    "Wallet {payer_wallet} has {have_usd:.2} Devnet USDC (needs {req_usd:.2} Devnet USDC). Mint free Devnet USDC at faucet.circle.com (select Solana Devnet), then try again."
+                )));
+            }
+
+            Ok(())
         })
     }
 }

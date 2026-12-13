@@ -2,6 +2,12 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { SunRouteLogo } from "@/components/SunRouteLogo";
+import {
+  connectSolanaBrowserWallet,
+  grantTestnetSandboxCredit,
+  settleManualUsdcSignature,
+  topUpWithDevnetUsdc,
+} from "@/lib/solanaDevnetTopup";
 
 type ViewKey = "chat" | "truth" | "gpu" | "credits";
 
@@ -101,7 +107,14 @@ export function TruthBoardClient() {
   const [regUpstream, setRegUpstream] = useState<string>("meta-llama/Llama-3.3-70B");
   const [regPrice, setRegPrice] = useState<number>(120000);
 
-  const [banner, setBanner] = useState<{ kind: "ok" | "warn" | "err"; text: string } | null>(null);
+  const [banner, setBanner] = useState<{
+    kind: "ok" | "warn" | "err";
+    text: string;
+    linkUrl?: string;
+    linkLabel?: string;
+  } | null>(null);
+  const [toppingUp, setToppingUp] = useState<boolean>(false);
+  const [manualTxSig, setManualTxSig] = useState<string>("");
   const [consoleOutput, setConsoleOutput] = useState<string>(
     "// x-provider-id, x-trust-score, x-reservation-id, and x-charged-micros appear here."
   );
@@ -191,20 +204,88 @@ export function TruthBoardClient() {
   }, [ensureSessionKey, refreshBoard]);
 
   async function connectWallet() {
-    if (!window.solana) {
+    try {
+      const pk = await connectSolanaBrowserWallet();
+      setWallet(pk);
+      setRegWallet(pk);
+      window.localStorage.setItem("vr_wallet", pk);
+      await ensureSessionKey(false, pk);
+      setBanner({ kind: "ok", text: `Connected Devnet wallet ${pk.slice(0, 6)}...${pk.slice(-4)}.` });
+    } catch {
       setBanner({
         kind: "warn",
-        text: "No Phantom or Solflare extension detected — your $0.5000 USDC Devnet session is already active.",
+        text: "No Phantom or Solflare extension detected — your $0.5000 Devnet USDC session is already active.",
       });
-      return;
     }
-    const res = await window.solana.connect();
-    const pk = res.publicKey.toString();
-    setWallet(pk);
-    setRegWallet(pk);
-    window.localStorage.setItem("vr_wallet", pk);
-    await ensureSessionKey(true, pk);
-    setBanner({ kind: "ok", text: `Connected wallet ${pk.slice(0, 6)}...${pk.slice(-4)}.` });
+  }
+
+  async function handlePhantomDevnetTopup(amountUsd: number) {
+    if (!apiKey || toppingUp) return;
+    setToppingUp(true);
+    try {
+      const result = await topUpWithDevnetUsdc({
+        apiKey,
+        amountUsd,
+        preferredWallet: wallet,
+      });
+      setWallet(result.payerWallet);
+      setRegWallet(result.payerWallet);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("vr_wallet", result.payerWallet);
+      }
+      await ensureSessionKey(false, result.payerWallet);
+      setBanner({
+        kind: "ok",
+        text: `Confirmed +${result.creditedUsd.toFixed(2)} Devnet USDC on Solana (new balance: $${result.newBalanceUsd.toFixed(4)} USDC).`,
+        linkUrl: result.explorerUrl,
+        linkLabel: "View on Solana Explorer",
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setBanner({ kind: "warn", text: msg });
+    } finally {
+      setToppingUp(false);
+    }
+  }
+
+  async function handleSandboxCreditGrant() {
+    if (!apiKey || toppingUp) return;
+    setToppingUp(true);
+    try {
+      const res = await grantTestnetSandboxCredit({ apiKey, amountUsd: 2 });
+      await ensureSessionKey(false, wallet);
+      setBanner({
+        kind: "ok",
+        text: `Added +$${res.creditedUsd.toFixed(2)} Testnet USDC sandbox balance (new balance: $${res.newBalanceUsd.toFixed(4)} USDC).`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setBanner({ kind: "err", text: msg });
+    } finally {
+      setToppingUp(false);
+    }
+  }
+
+  async function handleManualSigVerify(e: React.FormEvent) {
+    e.preventDefault();
+    if (!apiKey || !manualTxSig.trim() || toppingUp) return;
+    setToppingUp(true);
+    try {
+      const result = await settleManualUsdcSignature({ apiKey, txSignature: manualTxSig });
+      setManualTxSig("");
+      await ensureSessionKey(false, wallet);
+      setBanner({
+        kind: "ok",
+        text: `Verified +${result.creditedUsd.toFixed(2)} Devnet USDC transfer on-chain.`,
+        linkUrl: result.explorerUrl,
+        linkLabel: "View on Solana Explorer",
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setBanner({ kind: "err", text: msg });
+    } finally {
+      setToppingUp(false);
+    }
   }
 
   async function saveLiveKeys() {
@@ -431,6 +512,13 @@ export function TruthBoardClient() {
             <span style={{ color: "var(--cyan)" }}>{pointsAccrued} PTS</span> · <a href="/" style={{ color: "var(--muted)" }}>Home</a>
           </div>
           <button
+            onClick={() => void handlePhantomDevnetTopup(1)}
+            disabled={toppingUp}
+            style={{ padding: "9px 14px", borderRadius: 999, border: "1px solid var(--emerald)", background: "var(--emerald-dim)", color: "var(--emerald)", fontWeight: 600, cursor: "pointer" }}
+          >
+            {toppingUp ? "Confirming..." : "+ Top Up Devnet USDC"}
+          </button>
+          <button
             onClick={() => setKeyModalOpen(true)}
             style={{ padding: "9px 14px", borderRadius: 999, border: "1px solid var(--border)", background: "var(--panel-2)", color: "var(--text)", cursor: "pointer" }}
           >
@@ -467,11 +555,24 @@ export function TruthBoardClient() {
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
+              gap: 12,
               background: banner.kind === "ok" ? "var(--emerald-dim)" : banner.kind === "warn" ? "var(--amber-dim)" : "var(--crimson-dim)",
               border: `1px solid ${banner.kind === "ok" ? "var(--emerald)" : banner.kind === "warn" ? "var(--amber)" : "var(--crimson)"}`,
             }}
           >
-            <span>{banner.text}</span>
+            <span>
+              {banner.text}{" "}
+              {banner.linkUrl && (
+                <a
+                  href={banner.linkUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: "var(--emerald)", textDecoration: "underline", fontWeight: 600, marginLeft: 6 }}
+                >
+                  {banner.linkLabel || "Explorer"}
+                </a>
+              )}
+            </span>
             <button onClick={() => setBanner(null)} style={{ background: "transparent", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 999, padding: "4px 10px", cursor: "pointer" }}>
               Dismiss
             </button>
@@ -682,13 +783,74 @@ export function TruthBoardClient() {
           )}
 
           {view === "credits" && (
-            <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 16, padding: 24, maxWidth: 720 }}>
-              <h2 style={{ margin: "0 0 8px", fontSize: 20, fontWeight: 500 }}>USDC Vault &amp; Developer MCP Key</h2>
-              {disclosures && <p style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 18px" }}>{disclosures.credit_terms}</p>}
-              <input readOnly value={apiKey} style={{ width: "100%", padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontFamily: "var(--mono)", fontSize: 13, marginBottom: 14 }} />
-              <a href="/api/actions/topup" target="_blank" rel="noreferrer" style={{ display: "inline-block", padding: "9px 18px", borderRadius: 999, background: "var(--emerald)", color: "#06150f", fontWeight: 600, fontSize: 13.5 }}>
-                Inspect Solana Blink Spec
-              </a>
+            <div style={{ display: "grid", gap: 18, maxWidth: 760 }}>
+              <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 16, padding: 24 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                  <h2 style={{ margin: 0, fontSize: 20, fontWeight: 500 }}>Solana Devnet USDC Top-Up (x402)</h2>
+                  <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--emerald)" }}>
+                    Balance: ${balanceUsd.toFixed(4)} USDC · {pointsAccrued} $SUNR PTS
+                  </span>
+                </div>
+                <p style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 16px", lineHeight: 1.55 }}>
+                  Sign a real Solana Devnet SPL USDC transfer with Phantom or Solflare to test end-to-end x402 on-chain verification, anti-replay protection, and instant compute balance crediting.
+                </p>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
+                  <button
+                    onClick={() => void handlePhantomDevnetTopup(1)}
+                    disabled={toppingUp}
+                    style={{ padding: "10px 18px", borderRadius: 999, border: "none", background: "var(--emerald)", color: "#06150f", fontWeight: 600, fontSize: 13.5, cursor: "pointer" }}
+                  >
+                    {toppingUp ? "Confirming on Devnet..." : "Top Up 1.00 Devnet USDC (Phantom)"}
+                  </button>
+                  <button
+                    onClick={() => void handlePhantomDevnetTopup(5)}
+                    disabled={toppingUp}
+                    style={{ padding: "10px 18px", borderRadius: 999, border: "1px solid var(--emerald)", background: "var(--emerald-dim)", color: "var(--emerald)", fontWeight: 600, fontSize: 13.5, cursor: "pointer" }}
+                  >
+                    Top Up 5.00 Devnet USDC
+                  </button>
+                  <button
+                    onClick={() => void handleSandboxCreditGrant()}
+                    disabled={toppingUp}
+                    style={{ padding: "10px 16px", borderRadius: 999, border: "1px solid var(--border)", background: "var(--panel-2)", color: "var(--text)", fontSize: 13, cursor: "pointer" }}
+                  >
+                    + $2.00 Testnet USDC (No Wallet)
+                  </button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 12.5, color: "var(--muted)", marginBottom: 16 }}>
+                  <span>Need free test tokens?</span>
+                  <a href="https://faucet.solana.com" target="_blank" rel="noreferrer" style={{ color: "var(--emerald)", textDecoration: "underline" }}>
+                    1. Solana Devnet SOL Faucet (Gas)
+                  </a>
+                  <a href="https://faucet.circle.com" target="_blank" rel="noreferrer" style={{ color: "var(--emerald)", textDecoration: "underline" }}>
+                    2. Circle Devnet USDC Faucet
+                  </a>
+                </div>
+                <form onSubmit={handleManualSigVerify} style={{ display: "flex", gap: 8 }}>
+                  <input
+                    value={manualTxSig}
+                    onChange={(e) => setManualTxSig(e.target.value)}
+                    placeholder="Or paste a confirmed Solana Devnet USDC tx signature..."
+                    style={{ flex: 1, padding: "9px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontFamily: "var(--mono)", fontSize: 12.5 }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={toppingUp || !manualTxSig.trim()}
+                    style={{ padding: "9px 16px", borderRadius: 999, border: "1px solid var(--border)", background: "var(--panel-2)", color: "var(--text)", fontSize: 13, cursor: "pointer" }}
+                  >
+                    Verify Tx
+                  </button>
+                </form>
+              </div>
+
+              <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 16, padding: 24 }}>
+                <h2 style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 500 }}>Developer Bearer Key (OpenAI SDK &amp; MCP)</h2>
+                {disclosures && <p style={{ fontSize: 13.5, color: "var(--muted)", margin: "0 0 14px" }}>{disclosures.credit_terms}</p>}
+                <input readOnly value={apiKey} style={{ width: "100%", padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontFamily: "var(--mono)", fontSize: 13, marginBottom: 14 }} />
+                <a href="/api/actions/topup" target="_blank" rel="noreferrer" style={{ display: "inline-block", padding: "9px 18px", borderRadius: 999, border: "1px solid var(--border)", background: "var(--panel-2)", color: "var(--text)", fontWeight: 500, fontSize: 13 }}>
+                  Inspect Solana Blink Spec
+                </a>
+              </div>
             </div>
           )}
         </div>

@@ -311,3 +311,55 @@ async fn settles_x402_usdc_transfer_and_verifies_monotonic_payment_channel_vouch
     assert_eq!(auth_sig.len(), 64);
     assert!(!auth_signer.pubkey_base58().is_empty());
 }
+
+#[test]
+fn derives_exact_ata_pdas_and_compiles_valid_devnet_usdc_topup_wire_tx() {
+    use app_solana::{
+        build_usdc_topup_wire_tx, derive_associated_token_address, DEFAULT_DEVNET_TREASURY_USDC_ATA,
+        DEFAULT_DEVNET_TREASURY_WALLET, DEVNET_USDC_MINT, SYSTEM_PROGRAM_ID,
+    };
+
+    // 1) Bump = 255 reference vector verified against @solana/addresses
+    let (ata_1, bump_1) = derive_associated_token_address(
+        "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        DEVNET_USDC_MINT,
+        SPL_TOKEN_PROGRAM_ID,
+    )
+    .unwrap();
+    assert_eq!(ata_1, "EVADx2QYJwSufAQ5Ps5RHRrxKbA5AbTYd28kUwcPcRnm");
+    assert_eq!(bump_1, 255);
+
+    // 2) Non-255 off-curve bumps (bump = 253 and bump = 251) verified against @solana/addresses
+    let (treasury_ata, treasury_bump) = derive_associated_token_address(
+        DEFAULT_DEVNET_TREASURY_WALLET,
+        DEVNET_USDC_MINT,
+        SPL_TOKEN_PROGRAM_ID,
+    )
+    .unwrap();
+    assert_eq!(treasury_ata, DEFAULT_DEVNET_TREASURY_USDC_ATA);
+    assert_eq!(treasury_bump, 253);
+
+    let (ata_251, bump_251) = derive_associated_token_address(
+        "25hjHpTATmkdET17ynDhf1MCuYNDn1z7wXfVw5iaxLAK",
+        DEVNET_USDC_MINT,
+        SPL_TOKEN_PROGRAM_ID,
+    )
+    .unwrap();
+    assert_eq!(ata_251, "GRR5gpMREPi8onPgmyZPnnX1Qya8yxXTrsZuHfdgjAW");
+    assert_eq!(bump_251, 251);
+
+    // 3) Wire transaction compiles cleanly with 1 signature slot + CreateIdempotent + TransferChecked
+    let prepared = build_usdc_topup_wire_tx(
+        "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        DEVNET_USDC_MINT,
+        Some(DEFAULT_DEVNET_TREASURY_WALLET),
+        DEFAULT_DEVNET_TREASURY_USDC_ATA,
+        1_000_000,
+        SYSTEM_PROGRAM_ID,
+    )
+    .unwrap();
+    assert_eq!(prepared.payer_usdc_ata, "EVADx2QYJwSufAQ5Ps5RHRrxKbA5AbTYd28kUwcPcRnm");
+    assert_eq!(prepared.amount_micros, 1_000_000);
+    assert!(!prepared.transaction_base64.is_empty());
+    assert!(!prepared.message_base58.is_empty());
+}

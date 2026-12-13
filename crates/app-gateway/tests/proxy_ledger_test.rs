@@ -560,3 +560,119 @@ async fn http_402_challenge_to_token_2022_burn_activation_and_409_replay_rejecti
         897_000
     );
 }
+
+#[tokio::test]
+async fn prepares_and_settles_devnet_usdc_topup_and_grants_testnet_sandbox_credit() {
+    let mock_upstream = Router::new();
+    let db = Database::open_in_memory().unwrap();
+    let brand = get_brand_config_from_map(&HashMap::new());
+    let solana_cfg = app_solana::SolanaSettlementConfig::default_for_brand(&brand);
+    let mock_solana = Arc::new(app_solana::MockSolanaVerifier::new());
+
+    let state = Arc::new(AppState::with_mock_upstream_and_solana(
+        brand,
+        solana_cfg.clone(),
+        mock_solana.clone(),
+        db,
+        mock_upstream,
+    ));
+    let gw_router = build_router(state);
+
+    // 1) Issue anonymous Devnet demo session key ($0.50 = 500,000 micros)
+    let issue_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/demo/issue-key")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b"{}".to_vec()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(issue_res.status(), StatusCode::OK);
+    let issued: serde_json::Value =
+        serde_json::from_slice(&to_bytes(issue_res.into_body(), 65536).await.unwrap()).unwrap();
+    let raw_key = issued["api_key"].as_str().unwrap();
+
+    // 2) Connect Phantom Devnet wallet and prepare a 1.00 Devnet USDC wire transaction
+    let connected_wallet = "25hjHpTATmkdET17ynDhf1MCuYNDn1z7wXfVw5iaxLAK";
+    let prep_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/credits/x402-prepare")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "payer_wallet": connected_wallet,
+                    "amount_micros": 1_000_000
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(prep_res.status(), StatusCode::OK);
+    let prep_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(prep_res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(prep_json["caip2_chain"], "solana:devnet");
+    assert_eq!(
+        prep_json["payer_usdc_ata"],
+        "GRR5gpMREPi8onPgmyZPnnX1Qya8yxXTrsZuHfdgjAW"
+    );
+    assert!(!prep_json["transaction_base64"].as_str().unwrap().is_empty());
+
+    // 3) Settle confirmed Devnet USDC transfer -> balance rises from $0.50 to $1.50
+    let devnet_sig = bs58::encode([0x33u8; 64]).into_string();
+    mock_solana.register_usdc_transfer(
+        &devnet_sig,
+        app_solana::VerifiedTransferEvent {
+            mint: solana_cfg.usdc_mint.clone(),
+            authority_wallet: connected_wallet.to_string(),
+            destination_account: solana_cfg.treasury_usdc_account.clone(),
+            amount_micros: 1_000_000,
+        },
+    );
+
+    let settle_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/credits/x402-settle")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "tx_signature": devnet_sig,
+                    "min_required_micros": 1_000_000
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(settle_res.status(), StatusCode::OK);
+    let settle_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(settle_res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(settle_json["new_balance_micros"], 1_500_000);
+
+    // 4) Instant Testnet USDC sandbox credit grant adds +$2.00 -> $3.50 total
+    let faucet_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/demo/faucet-credit")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "amount_micros": 2_000_000 })).unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(faucet_res.status(), StatusCode::OK);
+    let faucet_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(faucet_res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(faucet_json["new_balance_micros"], 3_500_000);
+}

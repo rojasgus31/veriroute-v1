@@ -11,9 +11,11 @@ use app_providers::{
     RegisterProviderInput,
 };
 use app_solana::{
-    apply_verified_burn, apply_verified_x402_transfer, build_x402_challenge,
+    apply_verified_burn, apply_verified_x402_transfer, build_usdc_topup_wire_tx,
+    build_x402_challenge, decode_pubkey_32, derive_associated_token_address,
     validate_tx_signature_shape, AuthoritySigner, CreditActivationReceipt, JsonRpcSolanaVerifier,
-    LocalKeypairSigner, SolanaRpcVerifier, SolanaSettlementConfig,
+    LocalKeypairSigner, SolanaError, SolanaRpcVerifier, SolanaSettlementConfig,
+    SPL_TOKEN_PROGRAM_ID,
 };
 use axum::{
     body::{to_bytes, Body},
@@ -523,6 +525,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/canary/trap/:token", get(canary_trap_handler))
         .route("/v1/demo/issue-key", post(issue_demo_key_handler))
+        .route("/v1/demo/faucet-credit", post(demo_faucet_credit_handler))
         .route("/v1/demo/reset-providers", post(reset_demo_providers_handler))
         .route(
             "/v1/admin/provider-keys",
@@ -530,6 +533,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/credits/balance", get(get_credit_balance_handler))
         .route("/v1/credits/activate-burn", post(activate_burn_handler))
+        .route("/v1/credits/x402-prepare", post(x402_prepare_handler))
         .route("/v1/credits/x402-settle", post(x402_settle_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
         .with_state(state)
@@ -771,6 +775,118 @@ async fn activate_burn_handler(
         apply_verified_burn(&db, &normalized_sig, &burn_ev, &api_key_id, now_unix_ts())?
     };
     Ok(Json(receipt))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct DemoFaucetCreditRequest {
+    amount_micros: Option<i64>,
+}
+
+async fn demo_faucet_credit_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<DemoFaucetCreditRequest>,
+) -> Result<Json<Value>, GatewayError> {
+    if !state.brand.free_tier_demo_mode {
+        return Err(GatewayError::Unauthorized(
+            "testnet sandbox credit grant is disabled outside free_tier_demo_mode".to_string(),
+        ));
+    }
+    let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
+    let grant_micros = req.amount_micros.unwrap_or(2_000_000).clamp(100_000, 10_000_000);
+
+    let (owner_wallet, new_balance_micros) = {
+        let db = state.db.lock().await;
+        db.connection().execute(
+            "UPDATE api_keys SET balance_micros = balance_micros + ?1 WHERE id = ?2",
+            params![grant_micros, api_key_id],
+        )?;
+        db.connection().query_row(
+            "SELECT owner_wallet, balance_micros FROM api_keys WHERE id = ?1",
+            params![api_key_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        )?
+    };
+
+    Ok(Json(json!({
+        "api_key_id": api_key_id,
+        "owner_wallet": owner_wallet,
+        "credited_micros": grant_micros,
+        "new_balance_micros": new_balance_micros,
+        "balance_usd": micros_to_usd(new_balance_micros),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct X402PrepareRequest {
+    payer_wallet: String,
+    amount_micros: Option<u64>,
+}
+
+async fn x402_prepare_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<X402PrepareRequest>,
+) -> Result<Json<Value>, GatewayError> {
+    let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
+    let payer = req.payer_wallet.trim();
+    let _ = decode_pubkey_32(payer, "payer_wallet")?;
+    let amount_micros = req.amount_micros.unwrap_or(1_000_000).clamp(10_000, 10_000_000_000);
+
+    {
+        let db = state.db.lock().await;
+        let current_owner: String = db.connection().query_row(
+            "SELECT owner_wallet FROM api_keys WHERE id = ?1",
+            params![api_key_id],
+            |r| r.get(0),
+        )?;
+        if current_owner != payer {
+            if state.brand.free_tier_demo_mode {
+                db.connection().execute(
+                    "UPDATE api_keys SET owner_wallet = ?1 WHERE id = ?2",
+                    params![payer, api_key_id],
+                )?;
+            } else {
+                return Err(GatewayError::Solana(SolanaError::WalletMismatch {
+                    expected: current_owner,
+                    actual: payer.to_string(),
+                }));
+            }
+        }
+    }
+
+    let (payer_ata, _) =
+        derive_associated_token_address(payer, &state.solana_cfg.usdc_mint, SPL_TOKEN_PROGRAM_ID)?;
+
+    state
+        .solana_verifier
+        .preflight_usdc_topup(payer, &payer_ata, amount_micros)
+        .await?;
+
+    let recent_blockhash = state.solana_verifier.fetch_latest_blockhash().await?;
+    let prepared = build_usdc_topup_wire_tx(
+        payer,
+        &state.solana_cfg.usdc_mint,
+        state.solana_cfg.treasury_wallet.as_deref(),
+        &state.solana_cfg.treasury_usdc_account,
+        amount_micros,
+        &recent_blockhash,
+    )?;
+
+    let cluster_str = state.brand.solana_cluster.as_str();
+    Ok(Json(json!({
+        "cluster": cluster_str,
+        "caip2_chain": format!("solana:{cluster_str}"),
+        "transaction_base64": prepared.transaction_base64,
+        "message_base58": prepared.message_base58,
+        "payer_wallet": prepared.payer_wallet,
+        "payer_usdc_ata": prepared.payer_usdc_ata,
+        "treasury_wallet": prepared.treasury_wallet,
+        "treasury_usdc_ata": prepared.treasury_usdc_ata,
+        "usdc_mint": prepared.usdc_mint,
+        "amount_micros": prepared.amount_micros,
+        "amount_usd": micros_to_usd(prepared.amount_micros as i64),
+    })))
 }
 
 #[derive(Debug, Deserialize)]
