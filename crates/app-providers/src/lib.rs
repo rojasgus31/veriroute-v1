@@ -10,7 +10,7 @@ pub use registry::{
     RegisterProviderInput, RouteCandidate, INITIAL_EXTERNAL_TRUST_SCORE, MIN_ROUTABLE_TRUST_SCORE,
 };
 pub use seed_catalog::{
-    free_demo_catalog, mainnet_paid_catalog, seed_database, SeedModelSpec, SeedProviderSpec,
+    free_demo_catalog, seed_database, SeedModelSpec, SeedProviderSpec,
 };
 pub use ssrf_guard::{validate_provider_endpoint, EndpointPolicy, ValidatedEndpoint};
 

@@ -334,3 +334,12 @@ async fn demo_reset_leaves_registered_providers_alone() {
     let db = state.db_mutex().lock().await;
     assert_eq!(stored(&db, "mine"), (0, 1));
 }
+
+#[test]
+fn recompute_all_replaces_hand_set_scores_with_computed_ones() {
+    let db = Database::open_in_memory().unwrap();
+    provider(&db, "legacy");
+    db.connection().execute("UPDATE providers SET trust_score = 97", []).unwrap();
+    app_gateway::reputation::recompute_all(&db, 1000).unwrap();
+    assert_eq!(stored(&db, "legacy").0, 50);
+}

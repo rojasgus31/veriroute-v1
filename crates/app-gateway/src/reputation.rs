@@ -116,10 +116,17 @@ pub fn recompute_cached(db: &Database, provider_id: &str, now: i64) -> Result<Re
 /// Scores below the routing floor drop a provider out of routing, so they would never see new
 /// evidence. Recomputing lets old failures fade and the provider return to the prior.
 pub fn refresh_low_scores(db: &Database, now: i64) -> Result<(), GatewayError> {
+    refresh_where(db, "trust_score < ?1 AND canary_breached = 0", now)
+}
+
+/// Replaces every cached score with the computed one, e.g. rows saved before scores were derived.
+pub fn recompute_all(db: &Database, now: i64) -> Result<(), GatewayError> {
+    refresh_where(db, "?1 = ?1", now)
+}
+
+fn refresh_where(db: &Database, condition: &str, now: i64) -> Result<(), GatewayError> {
     let ids: Vec<String> = {
-        let mut stmt = db.connection().prepare(
-            "SELECT id FROM providers WHERE trust_score < ?1 AND canary_breached = 0",
-        )?;
+        let mut stmt = db.connection().prepare(&format!("SELECT id FROM providers WHERE {condition}"))?;
         let rows = stmt.query_map(params![PRIOR_SCORE], |r| r.get(0))?;
         rows.collect::<Result<_, _>>()?
     };

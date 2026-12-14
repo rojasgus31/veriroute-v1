@@ -217,31 +217,14 @@ async fn studio_and_static_assets_have_zero_purple_block_path_traversal_and_onbo
     let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
     let router = build_router(state);
 
-    // 1) GET /studio serves the dedicated full-viewport Studio with zero purple (#9945ff)
+    // 1) GET /studio hands off to the Next.js Studio
     let studio_res = dispatch_request(
         &router,
-        Request::builder()
-            .method("GET")
-            .uri("/studio")
-            .body(Body::empty())
-            .unwrap(),
+        Request::builder().method("GET").uri("/studio").body(Body::empty()).unwrap(),
     )
     .await;
-    assert_eq!(studio_res.status(), StatusCode::OK);
-    let studio_html = String::from_utf8(
-        to_bytes(studio_res.into_body(), 2 * 1024 * 1024)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(studio_html.contains("Shadow API Truth Board"));
-    assert!(studio_html.contains("Live Routing Pulse Visualizer"));
-    assert!(studio_html.contains("Credits &amp; List GPU"));
-    assert!(
-        !studio_html.to_ascii_lowercase().contains("#9945ff"),
-        "Studio palette must contain zero purple/violet accents"
-    );
+    assert_eq!(studio_res.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert!(studio_res.headers()[header::LOCATION].to_str().unwrap().ends_with("/studio"));
 
     // 2) GET /assets/system.css serves kit CSS and blocks ../ path traversal
     let css_res = dispatch_request(

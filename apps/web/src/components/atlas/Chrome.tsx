@@ -55,7 +55,7 @@ export function TopBar({ panel }: { panel: string }) {
         </nav>
 
         <div className="flex items-center justify-end gap-6 pr-4">
-          <a href="/studio#truth" className="text-[14.5px] text-[var(--ink-text-2)] transition-colors hover:text-[var(--ink-text)]">
+          <a href="/studio#providers" className="text-[14.5px] text-[var(--ink-text-2)] transition-colors hover:text-[var(--ink-text)]">
             Truth Board
           </a>
           <a href="/studio" className="atlas-button flex h-10 items-center rounded-lg bg-[var(--ink-accent)] px-5 text-[14.5px] font-medium text-[var(--ink-accent-ink)]">

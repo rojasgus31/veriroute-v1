@@ -119,7 +119,7 @@ pub async fn flagship_landing_handler(State(state): State<Arc<AppState>>) -> Htm
       <div class="nav__item"><a class="nav__link" href="#faq">Questions</a></div>
     </nav>
     <div class="nav__actions">
-      <a class="nav__link" href="/studio#truth">Truth Board</a>
+      <a class="nav__link" href="/studio#providers">Truth Board</a>
       <a class="btn btn--primary" href="/studio">Open Studio</a>
     </div>
     <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
@@ -133,7 +133,7 @@ pub async fn flagship_landing_handler(State(state): State<Arc<AppState>>) -> Htm
   <section class="hero hero--centred" data-enter aria-labelledby="hero-h">
     <div class="wrap"><div class="hero-text">
       <div class="hero__c">
-        <a class="pill" href="/studio#truth"><span>Solana {cluster} live</span><span class="muted">{fee_pct:.0}% protocol fee</span></a>
+        <a class="pill" href="/studio#providers"><span>Solana {cluster} live</span><span class="muted">{fee_pct:.0}% protocol fee</span></a>
         <h1 id="hero-h">Verifiable AI inference router on Solana</h1>
         <p class="hero__lead">Single-use canary URLs and deterministic weight probes audit GPU providers per route, slashing prompt scrapers to 0/100 and settling verified tokens in micro-USD.</p>
         <div class="btn-row">
@@ -387,7 +387,7 @@ pub async fn flagship_landing_handler(State(state): State<Arc<AppState>>) -> Htm
           <a class="nav__logo" href="#top"><span class="mark" data-mark="ring" aria-hidden="true"></span>{app_name}</a>
           <p class="footer__lede">{tagline}</p>
         </div>
-        <div class="span-2 footer__col"><h3>Studio</h3><ul><li><a href="/studio#chat">Verified Chat</a></li><li><a href="/studio#truth">Truth Board</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Studio</h3><ul><li><a href="/studio#chat">Verified Chat</a></li><li><a href="/studio#providers">Truth Board</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Supply</h3><ul><li><a href="/studio#gpu">Register GPU</a></li><li><a href="/studio#credits">${credit_token} Vault</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Protocol</h3><ul><li><a href="/api/actions/topup">Solana Blink</a></li><li><a href="/v1/models">Models JSON</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Legal</h3><ul><li><a href="/privacy.html">Privacy</a></li><li><a href="/terms.html">Terms</a></li></ul></div>

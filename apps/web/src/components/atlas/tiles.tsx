@@ -179,9 +179,9 @@ export function buildTiles(providers: ProviderRow[]): Tile[] {
     ["top", [700, -196, 270, 220], [-537, -100, 342, 200],
       <Card key="t" href="#providers" label={`Top provider scores ${top.trust_score} of 100`}><Figure value={String(top.trust_score)} text="top provider score" /></Card>],
     ["truth", [-1040, -196, 310, 220], [195, 130, 342, 200],
-      <Card key="tr" tone="light" href="/studio#truth" label="Open the Truth Board"><Title>Truth Board</Title></Card>],
+      <Card key="tr" tone="light" href="/studio#providers" label="Open the Truth Board"><Title>Truth Board</Title></Card>],
     ["host", [-940, 220, 300, 196], [-537, 130, 342, 200],
-      <Card key="ho" href="/studio#gpu" label="List your GPU"><Title>List your GPU</Title></Card>],
+      <Card key="ho" href="/studio#providers" label="List your GPU"><Title>List your GPU</Title></Card>],
   ];
   return layout.map(([id, d, m, node]) => ({ id, d, m, node }));
 }

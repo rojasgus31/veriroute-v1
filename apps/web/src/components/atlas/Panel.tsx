@@ -66,7 +66,7 @@ function content(id: string, providers: ProviderRow[]) {
               </li>
             ))}
           </ol>
-          <a href="/studio#gpu" className="atlas-button mt-6 inline-flex h-11 items-center rounded-lg bg-[var(--ink-accent)] px-5 text-[15px] font-medium text-[var(--ink-accent-ink)]">
+          <a href="/studio#providers" className="atlas-button mt-6 inline-flex h-11 items-center rounded-lg bg-[var(--ink-accent)] px-5 text-[15px] font-medium text-[var(--ink-accent-ink)]">
             List your GPU
           </a>
         </>

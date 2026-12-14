@@ -15,6 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| default_db.to_string());
     let db = Database::open(&db_path)?;
     seed_database(&db, &brand)?;
+    app_gateway::reputation::recompute_all(&db, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64)?;
 
     if brand.free_tier_demo_mode {
         for spec in free_demo_catalog() {
