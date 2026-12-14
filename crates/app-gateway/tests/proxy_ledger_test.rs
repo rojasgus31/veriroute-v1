@@ -250,7 +250,8 @@ async fn proxies_json_and_sse_streams_and_refunds_on_upstream_502() {
         ok_res.headers().get("x-provider-id").unwrap(),
         "prov_local_mock"
     );
-    assert_eq!(ok_res.headers().get("x-trust-score").unwrap(), "99");
+    // trust is computed from evidence: one early failure is still "unrated", so the prior applies
+    assert_eq!(ok_res.headers().get("x-trust-score").unwrap(), "50");
     assert_eq!(
         state.available_balance_micros("key_e2e_1").await.unwrap(),
         897_000
@@ -559,4 +560,75 @@ async fn http_402_challenge_to_token_2022_burn_activation_and_409_replay_rejecti
         state.available_balance_micros("key_solana_1").await.unwrap(),
         897_000
     );
+}
+
+#[tokio::test]
+async fn paid_request_splits_revenue_between_provider_creator_and_protocol() {
+    let provider_wallet = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+    let creator_wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+    let upstream = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            Json(serde_json::json!({
+                "choices": [{"message": {"role": "assistant", "content": "hi"}}],
+                "usage": {"total_tokens": 1000}
+            }))
+        }),
+    );
+    let db = Database::open_in_memory().unwrap();
+    db.insert_provider(&ProviderRow {
+        id: "prov_split".into(),
+        name: "Split Node".into(),
+        endpoint_url: "https://split.test/v1".into(),
+        payout_wallet: Some(provider_wallet.into()),
+        model_creator_wallet: Some(creator_wallet.into()),
+        trust_score: 90,
+        canary_breached: false,
+        is_seeded: false,
+        created_at: 1_764_800_000,
+    })
+    .unwrap();
+    db.insert_provider_model(&ProviderModelRow {
+        id: "prov_split:m".into(),
+        provider_id: "prov_split".into(),
+        model_slug: "m".into(),
+        upstream_model_id: "m".into(),
+        price_micros_per_million: 100_000_000, // 1000 tokens = 100_000 micros
+        avg_latency_ms: 100,
+        supports_zero_retention: true,
+        is_free_demo: false,
+    })
+    .unwrap();
+    db.insert_api_key(&ApiKeyRow {
+        id: "key_split".into(),
+        key_hash: hash_api_key("vr_live_split"),
+        owner_wallet: "11111111111111111111111111111111".into(),
+        balance_micros: 1_000_000,
+        created_at: 1_764_800_000,
+    })
+    .unwrap();
+
+    let brand = get_brand_config_from_map(&HashMap::new());
+    let router = build_router(Arc::new(AppState::with_mock_upstream(brand, db, upstream)));
+    let res = dispatch_request(
+        &router,
+        Request::post("/v1/chat/completions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer vr_live_split")
+            .body(Body::from(r#"{"model":"m","messages":[{"role":"user","content":"x"}],"max_tokens":1000}"#))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["x-charged-micros"], "103000");
+
+    let earnings = |wallet: &'static str| {
+        let router = router.clone();
+        async move {
+            let r = dispatch_request(&router, Request::get(format!("/v1/earnings/{wallet}")).body(Body::empty()).unwrap()).await;
+            serde_json::from_slice::<serde_json::Value>(&to_bytes(r.into_body(), 4096).await.unwrap()).unwrap()
+        }
+    };
+    assert_eq!(earnings(provider_wallet).await["provider_micros"], 95_000);
+    assert_eq!(earnings(creator_wallet).await["creator_micros"], 5_000);
 }

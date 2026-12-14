@@ -630,24 +630,22 @@ pub async fn studio_workspace_handler(State(state): State<Arc<AppState>>) -> Htm
     <div class="modal-box">
       <h2 style="margin:0 0 6px;font-size:18px;font-weight:500;">Connect Live Upstream AI Keys</h2>
       <p style="margin:0 0 14px;font-size:13.5px;color:var(--muted);">
-        Hot-load wholesale keys into local router memory without restarting Terminal (<a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">Get Free Gemini Key</a>).
+        Register a compatible provider under Onboard first. Keys stay in gateway memory until restart.
       </p>
       <div style="display:grid;gap:10px;">
         <div>
-          <label class="lbl" for="geminiKeyInput">Google Gemini Key</label>
-          <input class="inp" id="geminiKeyInput" type="password" placeholder="AIzaSy..."/>
-        </div>
-        <div>
-          <label class="lbl" for="groqKeyInput">Groq Key (Optional)</label>
-          <input class="inp" id="groqKeyInput" type="password" placeholder="gsk_..."/>
-        </div>
-        <div>
-          <label class="lbl" for="openrouterKeyInput">OpenRouter Key (Optional)</label>
-          <input class="inp" id="openrouterKeyInput" type="password" placeholder="sk-or-..."/>
+          <label class="lbl" for="keyProvider">Provider and destination</label>
+          <select class="inp" id="keyProvider" onchange="document.getElementById('providerSecret').value=''"></select>
+          <label class="lbl" for="operatorToken">Local operator token</label>
+          <input class="inp" id="operatorToken" type="password" autocomplete="off"/>
+          <label class="lbl" for="providerSecret">Provider API key</label>
+          <input class="inp" id="providerSecret" type="password" autocomplete="off"/>
+          <p id="keyError" role="alert"></p>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
           <button class="btn" onclick="toggleKeyModal(false)">Cancel</button>
-          <button class="btn btn-primary" onclick="saveProviderKeys()">Save &amp; Activate</button>
+          <button class="btn" onclick="saveProviderKeys(true)">Clear key</button>
+          <button class="btn btn-primary" onclick="saveProviderKeys(false)">Save &amp; Activate</button>
         </div>
       </div>
     </div>
@@ -677,6 +675,16 @@ pub async fn studio_workspace_handler(State(state): State<Arc<AppState>>) -> Htm
     }}
 
     function toggleKeyModal(open) {{
+      const select = document.getElementById("keyProvider");
+      select.replaceChildren(new Option("Choose provider…", ""));
+      for (const p of cachedProviders.filter(p => p.provider_id !== "seed_solroute_sandbox")) {{
+        const option = new Option(p.name + " — " + p.endpoint_url, p.provider_id);
+        option.dataset.endpoint = p.endpoint_url;
+        select.add(option);
+      }}
+      document.getElementById("providerSecret").value = "";
+      document.getElementById("operatorToken").value = "";
+      document.getElementById("keyError").textContent = "";
       document.getElementById("keyModal").classList.toggle("open", !!open);
     }}
 
@@ -755,28 +763,24 @@ pub async fn studio_workspace_handler(State(state): State<Arc<AppState>>) -> Htm
       }}
     }}
 
-    async function saveProviderKeys() {{
-      const gemini = document.getElementById("geminiKeyInput").value.trim();
-      const groq = document.getElementById("groqKeyInput").value.trim();
-      const openrouter = document.getElementById("openrouterKeyInput").value.trim();
-      const res = await fetch("/v1/admin/provider-keys", {{
+    async function saveProviderKeys(clear) {{
+      const option = document.getElementById("keyProvider").selectedOptions[0];
+      const key = document.getElementById("providerSecret").value.trim();
+      const error = document.getElementById("keyError");
+      if (!option.value || (!clear && !key)) {{ error.textContent = "Select a provider and enter a key to save."; return; }}
+      try {{
+        const res = await fetch("/v1/admin/provider-keys", {{
         method: "POST",
-        headers: {{ "Content-Type": "application/json" }},
+        headers: {{ "Content-Type": "application/json", Authorization: "Bearer " + document.getElementById("operatorToken").value }},
         body: JSON.stringify({{
-          gemini_api_key: gemini || null,
-          groq_api_key: groq || null,
-          openrouter_api_key: openrouter || null
+          provider_id: option.value, endpoint_url: option.dataset.endpoint, api_key: clear ? "" : key
         }})
       }});
-      const data = await res.json();
+      if (!res.ok) {{ error.textContent = (await res.json()).error?.message || "Update failed."; return; }}
       toggleKeyModal(false);
       await refreshAll();
-      if (data.configured?.gemini) {{
-        selectModel("gemini-2.5-flash");
-        showBanner("ok", "Live <b>Gemini 2.5 Flash</b> key active.");
-      }} else {{
-        showBanner("ok", "Provider keyring updated.");
-      }}
+      showBanner("ok", clear ? "Provider key cleared." : "Provider key saved.");
+      }} catch {{ error.textContent = "Cannot reach gateway."; }}
     }}
 
     async function resetDemoBoard() {{
@@ -975,19 +979,17 @@ pub async fn studio_workspace_handler(State(state): State<Arc<AppState>>) -> Htm
       renderVisualizer();
 
       const pList = document.getElementById("providersList");
-      pList.innerHTML = cachedProviders.map(p => {{
-        const safe = p.name.replace(/'/g, "");
+      pList.innerHTML = cachedProviders.map((p, i) => {{
         const act = p.canary_breached
           ? `<button class="btn" onclick="resetDemoBoard()">Restore</button>`
-          : (p.ready ? `<button class="btn btn-primary" onclick="runAudit('${{p.provider_id}}','${{safe}}')">Test Honesty</button>` : `<button class="btn" onclick="toggleKeyModal(true)">Connect Key</button>`);
+          : (p.ready ? `<button class="btn btn-primary" onclick="runAudit(cachedProviders[${{i}}].provider_id,cachedProviders[${{i}}].name)">Test Honesty</button>` : `<button class="btn" onclick="toggleKeyModal(true)">Connect Key</button>`);
         return `<li class="ruled-row"><div><div style="font-weight:500;">${{esc(p.name)}}</div><div style="font-family:var(--mono);font-size:12px;color:var(--muted);">${{esc(p.provider_id)}} · Trust ${{p.trust_score}}/100</div></div><div>${{act}}</div></li>`;
       }}).join("");
 
       const gal = document.getElementById("auditsGallery");
       if (cachedAudits.length > 0) {{
-        gal.innerHTML = cachedAudits.slice(0, 6).map(a => {{
-          const safe = a.provider_name.replace(/'/g, "");
-          return `<div class="receipt-item"><img src="/v1/receipts/${{encodeURIComponent(a.audit_id)}}/og.svg?t=${{a.canary_breached ? 1 : 0}}" alt="Audit receipt for ${{esc(a.provider_name)}}"/><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><span style="font-family:var(--mono);font-size:12px;color:var(--muted);">${{esc(a.model_slug)}} · ${{a.latency_ms}} ms</span>${{!a.canary_breached ? `<button class="btn btn-danger" style="padding:5px 11px;font-size:12px;" onclick="simulateLeak('${{a.canary_trap_path}}','${{safe}}')">Simulate Privacy Leak</button>` : `<span style="font-family:var(--mono);font-size:12px;color:var(--crimson);">SLASHED</span>`}}</div></div>`;
+        gal.innerHTML = cachedAudits.slice(0, 6).map((a, i) => {{
+          return `<div class="receipt-item"><img src="/v1/receipts/${{encodeURIComponent(a.audit_id)}}/og.svg?t=${{a.canary_breached ? 1 : 0}}" alt="Audit receipt for ${{esc(a.provider_name)}}"/><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><span style="font-family:var(--mono);font-size:12px;color:var(--muted);">${{esc(a.model_slug)}} · ${{a.latency_ms}} ms</span>${{!a.canary_breached ? `<button class="btn btn-danger" style="padding:5px 11px;font-size:12px;" onclick="simulateLeak(cachedAudits[${{i}}].canary_trap_path,cachedAudits[${{i}}].provider_name)">Simulate Privacy Leak</button>` : `<span style="font-family:var(--mono);font-size:12px;color:var(--crimson);">SLASHED</span>`}}</div></div>`;
         }}).join("");
       }}
     }}

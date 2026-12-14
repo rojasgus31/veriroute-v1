@@ -21,7 +21,6 @@ pub struct SeedProviderSpec {
     pub tls: bool,
     pub host: &'static str,
     pub base_path: &'static str,
-    pub trust_score: i64,
     pub models: Vec<SeedModelSpec>,
 }
 
@@ -40,7 +39,6 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "sandbox.solroute.internal",
             base_path: "/v1",
-            trust_score: 99,
             models: vec![
                 SeedModelSpec {
                     model_slug: "solroute-demo-free",
@@ -66,7 +64,6 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "generativelanguage.googleapis.com",
             base_path: "/v1beta/openai",
-            trust_score: 98,
             models: vec![SeedModelSpec {
                 model_slug: "gemini-2.5-flash",
                 upstream_model_id: "gemini-2.5-flash",
@@ -82,7 +79,6 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "api.groq.com",
             base_path: "/openai/v1",
-            trust_score: 97,
             models: vec![
                 SeedModelSpec {
                     model_slug: "gpt-oss-120b",
@@ -108,7 +104,6 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "openrouter.ai",
             base_path: "/api/v1",
-            trust_score: 94,
             models: vec![
                 SeedModelSpec {
                     model_slug: "deepseek-r1",
@@ -147,7 +142,6 @@ pub fn mainnet_paid_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "dashscope-intl.aliyuncs.com",
             base_path: "/compatible-mode/v1",
-            trust_score: 95,
             models: vec![
                 SeedModelSpec {
                     model_slug: "qwen-2.5-coder-32b",
@@ -173,7 +167,6 @@ pub fn mainnet_paid_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "api.together.xyz",
             base_path: "/v1",
-            trust_score: 96,
             models: vec![SeedModelSpec {
                 model_slug: "llama-3.3-70b",
                 upstream_model_id: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
@@ -189,7 +182,6 @@ pub fn mainnet_paid_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "api.deepinfra.com",
             base_path: "/v1/openai",
-            trust_score: 95,
             models: vec![SeedModelSpec {
                 model_slug: "deepseek-r1",
                 upstream_model_id: "deepseek-ai/DeepSeek-R1",
@@ -205,7 +197,6 @@ pub fn mainnet_paid_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "api.fireworks.ai",
             base_path: "/inference/v1",
-            trust_score: 97,
             models: vec![SeedModelSpec {
                 model_slug: "llama-3.3-70b",
                 upstream_model_id: "accounts/fireworks/models/llama-v3p3-70b-instruct",
@@ -221,7 +212,6 @@ pub fn mainnet_paid_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "api.venice.ai",
             base_path: "/api/v1",
-            trust_score: 96,
             models: vec![SeedModelSpec {
                 model_slug: "llama-3.3-70b",
                 upstream_model_id: "llama-3.3-70b",
@@ -235,11 +225,11 @@ pub fn mainnet_paid_catalog() -> Vec<SeedProviderSpec> {
 }
 
 pub fn seed_database(db: &Database, cfg: &BrandConfig) -> Result<usize, ProviderError> {
-    let specs = if cfg.free_tier_demo_mode {
-        free_demo_catalog()
-    } else {
-        mainnet_paid_catalog()
-    };
+    // Live mode starts empty: operators register their own providers.
+    if !cfg.free_tier_demo_mode {
+        return Ok(0);
+    }
+    let specs = free_demo_catalog();
 
     let mut inserted_models = 0usize;
     let now_ts = 1_764_800_000i64;
@@ -258,7 +248,7 @@ pub fn seed_database(db: &Database, cfg: &BrandConfig) -> Result<usize, Provider
                 endpoint_url: spec.endpoint_url(),
                 payout_wallet: None,
                 model_creator_wallet: None,
-                trust_score: spec.trust_score,
+                trust_score: crate::registry::INITIAL_EXTERNAL_TRUST_SCORE,
                 canary_breached: false,
                 is_seeded: true,
                 created_at: now_ts,

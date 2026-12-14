@@ -8,7 +8,8 @@ use crate::{
 };
 
 pub const MIN_ROUTABLE_TRUST_SCORE: i64 = 50;
-pub const INITIAL_EXTERNAL_TRUST_SCORE: i64 = 85;
+/// Score of a provider with no evidence yet. Every later score is computed from evidence.
+pub const INITIAL_EXTERNAL_TRUST_SCORE: i64 = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RouteCandidate {

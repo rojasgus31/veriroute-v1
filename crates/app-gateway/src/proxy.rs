@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use app_config::{micros_to_usd, BrandConfig};
-use app_db::Database;
+use app_db::{Database, EvidenceKind};
 use app_providers::{
     free_demo_catalog, register_external_provider, select_best_route_from_db, ModelListingInput,
     RegisterProviderInput,
@@ -42,8 +42,9 @@ use crate::{
     cache::{TtlCache, DEFAULT_CACHE_TTL_SECS},
     ledger::{
         apply_routing_fee_micros, compute_token_cost_micros, hash_api_key, reserve_credit,
-        settle_reservation,
+        settle_reservation, settle_with_split,
     },
+    reputation::{evidence, recompute_cached, record_evidence, refresh_low_scores, reputation_of},
     verification::{canary_trap_handler, list_audits_handler, run_provider_audit_handler},
     GatewayError,
 };
@@ -78,9 +79,89 @@ pub struct ReqwestUpstream {
     client: reqwest::Client,
 }
 
+#[cfg(test)]
+mod credential_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn live_mode_issues_keys_only_to_the_operator_for_a_real_wallet() {
+        let env = HashMap::from([("FREE_TIER_DEMO_MODE".to_string(), "false".to_string())]);
+        let brand = app_config::get_brand_config_from_map(&env);
+        let db = Database::open_in_memory().unwrap();
+        let mut state = AppState::with_mock_upstream(brand, db, Router::new());
+        state.operator_token = Some("op".into());
+        let router = build_router(Arc::new(state));
+        let issue = |auth: Option<&str>, wallet: &str| {
+            let mut req = Request::post("/v1/demo/issue-key").header(header::CONTENT_TYPE, "application/json");
+            if let Some(a) = auth {
+                req = req.header(header::AUTHORIZATION, format!("Bearer {a}"));
+            }
+            dispatch_request(&router, req.body(Body::from(json!({"owner_wallet": wallet}).to_string())).unwrap())
+        };
+        let wallet = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+        assert_eq!(issue(None, wallet).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(issue(Some("bad"), wallet).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(issue(Some("op"), "nope").await.status(), StatusCode::BAD_REQUEST);
+        let ok = issue(Some("op"), wallet).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&to_bytes(ok.into_body(), 4096).await.unwrap()).unwrap();
+        assert!(body["api_key"].as_str().unwrap().starts_with("vr_live_"));
+    }
+
+    #[tokio::test]
+    async fn operator_updates_are_scoped_to_registered_destinations() {
+        let db = Database::open_in_memory().unwrap();
+        let hosts = ["https://first.example/v1", "https://second.example/v1"];
+        for (id, endpoint) in ["first", "second"].iter().zip(hosts) {
+            db.insert_provider(&app_db::ProviderRow {
+                id: id.to_string(), name: id.to_string(), endpoint_url: endpoint.into(),
+                payout_wallet: None, model_creator_wallet: None, trust_score: 85,
+                canary_breached: false, is_seeded: false, created_at: 0,
+            }).unwrap();
+        }
+        let upstream = Router::new().route("/v1/chat/completions", post(|headers: HeaderMap| async move {
+            headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).unwrap_or("anonymous").to_owned()
+        }));
+        let brand = app_config::get_brand_config_from_map(&HashMap::new());
+        let mut state = AppState::with_mock_upstream(brand, db, upstream);
+        state.operator_token = Some("operator-test".into());
+        let state = Arc::new(state);
+        let router = build_router(state.clone());
+        let update = |id: &str, endpoint: &str, key: &str| {
+            let req = Request::post("/v1/admin/provider-keys")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer operator-test")
+                .body(Body::from(json!({"provider_id":id,"endpoint_url":endpoint,"api_key":key}).to_string())).unwrap();
+            dispatch_request(&router, req)
+        };
+        assert_eq!(update("first", hosts[1], "wrong").await.status(), StatusCode::BAD_REQUEST);
+        for (id, endpoint, key) in [("first", hosts[0], "a-secret"), ("second", hosts[1], "b-secret")] {
+            let response = update(id, endpoint, key).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert!(!std::str::from_utf8(&body).unwrap().contains(key));
+        }
+        let observe = |id: &'static str, endpoint: &'static str| {
+            let state = state.clone();
+            async move {
+                let resp = state.dispatch_upstream(id, endpoint, &json!({}), false).await.unwrap();
+                let UpstreamPayload::Bytes(bytes) = resp.payload else { panic!("expected non-streaming response") };
+                String::from_utf8(bytes.to_vec()).unwrap()
+            }
+        };
+        assert_eq!(observe("first", hosts[0]).await, "Bearer a-secret");
+        assert_eq!(observe("second", hosts[1]).await, "Bearer b-secret");
+        assert_eq!(observe("first", hosts[1]).await, "anonymous");
+        assert_eq!(update("first", hosts[0], "").await.status(), StatusCode::OK);
+        assert_eq!(observe("first", hosts[0]).await, "anonymous");
+        assert_eq!(observe("second", hosts[1]).await, "Bearer b-secret");
+    }
+}
+
 impl ReqwestUpstream {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(90))
             .build()
             .expect("failed to build reqwest client");
@@ -217,7 +298,13 @@ pub async fn dispatch_request(router: &Router, req: Request<Body>) -> Response {
         .expect("axum router service infallible")
 }
 
-fn load_initial_operator_keys() -> HashMap<String, String> {
+const PRESET_KEYS: [(&str, &str, &str); 3] = [
+    ("seed_gemini_free", "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
+    ("seed_groq_free", "https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    ("seed_openrouter_free", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+];
+
+fn load_initial_operator_keys() -> HashMap<(String, String), String> {
     let mut map = HashMap::new();
     // Auto-read local .env file if present so users never have to run `export` manually
     if let Ok(dotenv_content) = std::fs::read_to_string(".env") {
@@ -240,7 +327,6 @@ fn load_initial_operator_keys() -> HashMap<String, String> {
         "GEMINI_API_KEY",
         "GROQ_API_KEY",
         "OPENROUTER_API_KEY",
-        "UPSTREAM_API_KEY",
     ] {
         if let Ok(val) = std::env::var(env_key) {
             let trimmed = val.trim();
@@ -249,7 +335,9 @@ fn load_initial_operator_keys() -> HashMap<String, String> {
             }
         }
     }
-    map
+    PRESET_KEYS.iter().filter_map(|&(id, url, var)| {
+        map.remove(var).map(|secret| ((id.to_owned(), url.to_owned()), secret))
+    }).collect()
 }
 
 fn handle_builtin_sandbox_completion(body: &Value, is_stream: bool) -> UpstreamHttpResponse {
@@ -335,7 +423,8 @@ pub struct AppState {
     solana_cfg: SolanaSettlementConfig,
     solana_verifier: Arc<dyn SolanaRpcVerifier>,
     authority_signer: Arc<dyn AuthoritySigner>,
-    operator_keys: RwLock<HashMap<String, String>>,
+    operator_keys: RwLock<HashMap<(String, String), String>>,
+    operator_token: Option<String>,
     db: Mutex<Database>,
     json_cache: TtlCache<String, Value>,
     upstream: Arc<dyn UpstreamTransport>,
@@ -409,6 +498,7 @@ impl AppState {
             solana_verifier,
             authority_signer,
             operator_keys: RwLock::new(load_initial_operator_keys()),
+            operator_token: std::env::var("SOLROUTE_OPERATOR_TOKEN").ok().filter(|v| !v.trim().is_empty()),
             db: Mutex::new(db),
             json_cache: TtlCache::new(Duration::from_secs(DEFAULT_CACHE_TTL_SECS), 128),
             upstream,
@@ -431,31 +521,38 @@ impl AppState {
         self.upstream.as_ref()
     }
 
-    pub fn resolve_operator_key(&self, provider_id: &str) -> Option<String> {
-        let env_name = match provider_id {
-            "seed_openrouter_free" | "openrouter-free" => "OPENROUTER_API_KEY",
-            "seed_groq_free" | "groq-free" => "GROQ_API_KEY",
-            "seed_gemini_free" | "gemini-free" => "GEMINI_API_KEY",
-            _ => "UPSTREAM_API_KEY",
-        };
-        let guard = self.operator_keys.read().expect("operator keys lock");
-        guard.get(env_name).cloned()
+    pub(crate) fn require_operator(&self, headers: &HeaderMap) -> Result<(), GatewayError> {
+        let expected = self.operator_token.as_deref().ok_or_else(|| {
+            GatewayError::Unauthorized(
+                "Set SOLROUTE_OPERATOR_TOKEN before starting the gateway.".into(),
+            )
+        })?;
+        if extract_bearer_token(headers)? != expected {
+            return Err(GatewayError::Unauthorized("Invalid operator token.".into()));
+        }
+        Ok(())
     }
 
-    pub fn is_provider_ready(&self, provider_id: &str, is_seeded: bool) -> bool {
+    fn resolve_operator_key(&self, provider_id: &str, endpoint: &str) -> Option<String> {
+        let guard = self.operator_keys.read().expect("operator keys lock");
+        guard.get(&(provider_id.to_owned(), endpoint.to_owned())).cloned()
+    }
+
+    fn is_provider_ready(&self, provider_id: &str, endpoint: &str, is_seeded: bool) -> bool {
         if provider_id == "seed_solroute_sandbox" || !is_seeded {
             return true;
         }
-        self.resolve_operator_key(provider_id).is_some()
+        self.resolve_operator_key(provider_id, endpoint).is_some()
     }
 
-    pub fn set_operator_key(&self, env_name: &str, value: &str) {
+    fn set_operator_key(&self, provider_id: &str, endpoint: &str, value: &str) {
         let mut guard = self.operator_keys.write().expect("operator keys lock");
+        let destination = (provider_id.to_owned(), endpoint.to_owned());
         let trimmed = value.trim();
         if trimmed.is_empty() {
-            guard.remove(env_name);
+            guard.remove(&destination);
         } else {
-            guard.insert(env_name.to_string(), trimmed.to_string());
+            guard.insert(destination, trimmed.to_string());
         }
         drop(guard);
         self.invalidate_cache("v1_models");
@@ -472,7 +569,7 @@ impl AppState {
         if provider_id == "seed_solroute_sandbox" {
             return Ok(handle_builtin_sandbox_completion(body, is_stream));
         }
-        let secret = self.resolve_operator_key(provider_id);
+        let secret = self.resolve_operator_key(provider_id, endpoint_url);
         self.upstream
             .send_chat_completion(provider_id, endpoint_url, body, is_stream, secret)
             .await
@@ -528,6 +625,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/v1/admin/provider-keys",
             get(get_provider_keys_status_handler).post(set_provider_keys_handler),
         )
+        .route("/v1/earnings/:wallet", get(earnings_handler))
+        .route("/v1/providers/:id/evidence", get(provider_evidence_handler))
         .route("/v1/credits/balance", get(get_credit_balance_handler))
         .route("/v1/credits/activate-burn", post(activate_burn_handler))
         .route("/v1/credits/x402-settle", post(x402_settle_handler))
@@ -576,8 +675,11 @@ async fn resolve_api_key_id_from_headers(
     api_key_id.ok_or_else(|| GatewayError::Unauthorized("invalid API key".to_string()))
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Default, Deserialize)]
 struct ProviderKeysUpdateRequest {
+    provider_id: Option<String>,
+    endpoint_url: Option<String>,
+    api_key: Option<String>,
     gemini_api_key: Option<String>,
     groq_api_key: Option<String>,
     openrouter_api_key: Option<String>,
@@ -586,9 +688,9 @@ struct ProviderKeysUpdateRequest {
 fn build_keys_status_json(state: &AppState) -> Value {
     json!({
         "configured": {
-            "gemini": state.resolve_operator_key("seed_gemini_free").is_some(),
-            "groq": state.resolve_operator_key("seed_groq_free").is_some(),
-            "openrouter": state.resolve_operator_key("seed_openrouter_free").is_some(),
+            "gemini": state.resolve_operator_key(PRESET_KEYS[0].0, PRESET_KEYS[0].1).is_some(),
+            "groq": state.resolve_operator_key(PRESET_KEYS[1].0, PRESET_KEYS[1].1).is_some(),
+            "openrouter": state.resolve_operator_key(PRESET_KEYS[2].0, PRESET_KEYS[2].1).is_some(),
         }
     })
 }
@@ -599,26 +701,28 @@ async fn get_provider_keys_status_handler(State(state): State<Arc<AppState>>) ->
 
 async fn set_provider_keys_handler(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<ProviderKeysUpdateRequest>,
 ) -> Result<Json<Value>, GatewayError> {
-    if !state.brand.free_tier_demo_mode {
-        return Err(GatewayError::Unauthorized(
-            "runtime key editor is enabled only in local/devnet demo mode".to_string(),
-        ));
-    }
-    if let Some(k) = req.gemini_api_key {
-        if !k.trim().is_empty() {
-            state.set_operator_key("GEMINI_API_KEY", &k);
+    state.require_operator(&headers)?;
+    if req.provider_id.is_some() || req.endpoint_url.is_some() || req.api_key.is_some() {
+        let (Some(id), Some(url), Some(key)) = (req.provider_id, req.endpoint_url, req.api_key) else {
+            return Err(GatewayError::InvalidRequest("Provider, destination and key are required.".into()));
+        };
+        let db = state.db.lock().await;
+        let exists: bool = db.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1 AND endpoint_url = ?2)",
+            params![id, url], |row| row.get(0),
+        )?;
+        if !exists || id == "seed_solroute_sandbox" || !url.starts_with("https://") {
+            return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into()));
         }
-    }
-    if let Some(k) = req.groq_api_key {
-        if !k.trim().is_empty() {
-            state.set_operator_key("GROQ_API_KEY", &k);
-        }
-    }
-    if let Some(k) = req.openrouter_api_key {
-        if !k.trim().is_empty() {
-            state.set_operator_key("OPENROUTER_API_KEY", &k);
+        state.set_operator_key(&id, &url, &key);
+    } else {
+        for ((id, url, _), key) in PRESET_KEYS.iter().zip([req.gemini_api_key, req.groq_api_key, req.openrouter_api_key]) {
+            if let Some(key) = key.filter(|v| !v.trim().is_empty()) {
+                state.set_operator_key(id, url, &key);
+            }
         }
     }
     Ok(Json(build_keys_status_json(&state)))
@@ -636,16 +740,74 @@ async fn reset_demo_providers_handler(
     {
         let db = state.db.lock().await;
         app_providers::seed_database(&db, &state.brand)?;
+        // Restoring means forgetting the evidence; scores are recomputed, never set.
+        db.connection().execute_batch(
+            "DELETE FROM evidence_events WHERE provider_id IN (SELECT id FROM providers WHERE is_seeded = 1);
+             UPDATE providers SET canary_breached = 0 WHERE is_seeded = 1;",
+        )?;
         for spec in free_demo_catalog() {
-            db.connection().execute(
-                "UPDATE providers SET trust_score = ?1, canary_breached = 0 WHERE id = ?2",
-                params![spec.trust_score, spec.id],
-            )?;
+            recompute_cached(&db, spec.id, now_unix_ts())?;
         }
     }
     state.invalidate_cache("v1_models");
     state.invalidate_cache("v1_leaderboard");
     Ok(Json(json!({ "status": "reset_ok" })))
+}
+
+/// The recorded observations behind a provider's score. No network identifiers are exposed.
+async fn provider_evidence_handler(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(provider_id): axum::extract::Path<String>,
+) -> Result<Json<Value>, GatewayError> {
+    let db = state.db.lock().await;
+    let rep = reputation_of(&db, &provider_id, now_unix_ts())?;
+    let events: Vec<Value> = db
+        .list_evidence_since(&provider_id, now_unix_ts() - crate::reputation::EVIDENCE_WINDOW_SECS)?
+        .iter()
+        .rev()
+        .take(50)
+        .map(|e| {
+            json!({
+                "kind": e.kind.as_str(), "tier": e.tier, "latency_ms": e.latency_ms,
+                "evidence_hash": e.evidence_hash, "created_at": e.created_at,
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    Ok(Json(json!({
+        "provider_id": provider_id,
+        "score": rep.score,
+        "unrated": rep.unrated,
+        "events": events,
+    })))
+}
+
+/// Accrued, not yet paid out, earnings for a wallet as provider and as model creator.
+async fn earnings_handler(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(wallet): axum::extract::Path<String>,
+) -> Result<Json<Value>, GatewayError> {
+    let db = state.db.lock().await;
+    let (as_provider, as_creator, requests): (i64, i64, i64) = db.connection().query_row(
+        "SELECT
+            COALESCE(SUM(CASE WHEN provider_wallet = ?1 THEN provider_micros END), 0),
+            COALESCE(SUM(CASE WHEN creator_wallet = ?1 THEN creator_micros END), 0),
+            COUNT(*)
+         FROM revenue_splits
+         WHERE provider_wallet = ?1 OR creator_wallet = ?1",
+        params![wallet],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    Ok(Json(json!({
+        "wallet": wallet,
+        "requests": requests,
+        "provider_micros": as_provider,
+        "creator_micros": as_creator,
+        "total_usd": micros_to_usd(as_provider + as_creator),
+        "paid_out": false,
+    })))
 }
 
 async fn get_credit_balance_handler(
@@ -842,7 +1004,7 @@ async fn list_models_handler(
                 p.trust_score,
                 pm.supports_zero_retention,
                 pm.is_free_demo,
-                p.is_seeded
+                p.is_seeded, p.endpoint_url
              FROM provider_models pm
              INNER JOIN providers p ON p.id = pm.provider_id
              WHERE p.canary_breached = 0 AND p.trust_score >= 50
@@ -852,7 +1014,7 @@ async fn list_models_handler(
         let rows = stmt.query_map([], |r| {
             let pid: String = r.get(1)?;
             let is_seeded = r.get::<_, i64>(8)? != 0;
-            let ready = state.is_provider_ready(&pid, is_seeded);
+            let ready = state.is_provider_ready(&pid, &r.get::<_, String>(9)?, is_seeded);
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "object": "model",
@@ -898,7 +1060,7 @@ async fn leaderboard_handler(
                 trust_score,
                 canary_breached,
                 is_seeded,
-                created_at
+                created_at, endpoint_url
              FROM providers
              ORDER BY canary_breached ASC, trust_score DESC, name ASC",
         )?;
@@ -906,9 +1068,17 @@ async fn leaderboard_handler(
         let rows = stmt.query_map([], |r| {
             let pid: String = r.get(0)?;
             let is_seeded = r.get::<_, i64>(4)? != 0;
-            let ready = state.is_provider_ready(&pid, is_seeded);
+            let endpoint: String = r.get(6)?;
+            let ready = state.is_provider_ready(&pid, &endpoint, is_seeded);
+            let rep = reputation_of(&db, &pid, now_unix_ts())
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
             Ok(json!({
                 "provider_id": pid,
+                "samples": rep.samples,
+                "success_rate": rep.success_rate,
+                "p50_latency_ms": rep.p50_latency_ms,
+                "unrated": rep.unrated,
+                "endpoint_url": endpoint,
                 "name": r.get::<_, String>(1)?,
                 "trust_score": r.get::<_, i64>(2)?,
                 "canary_breached": r.get::<_, i64>(3)? != 0,
@@ -935,6 +1105,7 @@ async fn leaderboard_handler(
 struct StreamSettlementGuard {
     state: Arc<AppState>,
     reservation_id: String,
+    provider_id: String,
     price_micros_per_million: i64,
     fee_bps: u16,
     observed_tokens: i64,
@@ -961,9 +1132,10 @@ impl StreamSettlementGuard {
         let tokens = self.effective_tokens();
         let actual_micros = compute_token_cost_micros(tokens, self.price_micros_per_million);
         let db = self.state.db.lock().await;
-        let _ = settle_reservation(
+        let _ = settle_with_split(
             &db,
             &self.reservation_id,
+            Some(&self.provider_id),
             actual_micros,
             self.fee_bps,
             now_unix_ts(),
@@ -979,6 +1151,7 @@ impl Drop for StreamSettlementGuard {
         self.settled = true;
         let state = self.state.clone();
         let reservation_id = self.reservation_id.clone();
+        let provider_id = self.provider_id.clone();
         let actual_micros =
             compute_token_cost_micros(self.effective_tokens(), self.price_micros_per_million);
         let fee_bps = self.fee_bps;
@@ -986,9 +1159,10 @@ impl Drop for StreamSettlementGuard {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 let db = state.db.lock().await;
-                let _ = settle_reservation(
+                let _ = settle_with_split(
                     &db,
                     &reservation_id,
+                    Some(&provider_id),
                     actual_micros,
                     fee_bps,
                     now_unix_ts(),
@@ -1125,6 +1299,7 @@ async fn chat_completions_handler(
         let (api_key_id, available_balance) = key_record
             .ok_or_else(|| GatewayError::Unauthorized("invalid API key".to_string()))?;
 
+        refresh_low_scores(&db, now_unix_ts())?;
         let selected_route =
             select_best_route_from_db(&db, &model_slug, require_zero_retention)?;
 
@@ -1183,14 +1358,21 @@ async fn chat_completions_handler(
         obj.remove("zero_retention");
     }
 
-    let upstream_resp = match state
+    let started = std::time::Instant::now();
+    let upstream_result = state
         .dispatch_upstream(&route.provider_id, &route.endpoint_url, &body, is_stream)
-        .await
-    {
+        .await;
+    let latency_ms = started.elapsed().as_millis() as i64;
+    let note = |kind: EvidenceKind| {
+        let now = now_unix_ts();
+        evidence(&route.provider_id, &route.model_slug, kind, 1, latency_ms, None, now)
+    };
+    let upstream_resp = match upstream_result {
         Ok(resp) => resp,
         Err(err) => {
             let db = state.db.lock().await;
             let _ = settle_reservation(&db, &reservation_id, 0, fee_bps, now_unix_ts());
+            let _ = record_evidence(&db, note(EvidenceKind::RequestError), now_unix_ts());
             return Err(GatewayError::UpstreamFailure(format!(
                 "failed reaching provider {}: {err}",
                 route.provider_id
@@ -1202,7 +1384,13 @@ async fn chat_completions_handler(
         let upstream_status = upstream_resp.status;
         let db = state.db.lock().await;
         let _ = settle_reservation(&db, &reservation_id, 0, fee_bps, now_unix_ts());
-        if upstream_status == StatusCode::UNAUTHORIZED || upstream_status == StatusCode::FORBIDDEN {
+        // 401/403 means our credential is wrong, which says nothing about the provider.
+        let our_fault = upstream_status == StatusCode::UNAUTHORIZED || upstream_status == StatusCode::FORBIDDEN;
+        // Only the provider's own failures count: a 4xx is the caller's request, a 429 is our quota.
+        if upstream_status.is_server_error() || upstream_status == StatusCode::REQUEST_TIMEOUT {
+            let _ = record_evidence(&db, note(EvidenceKind::RequestError), now_unix_ts());
+        }
+        if our_fault {
             return Err(GatewayError::InvalidRequest(format!(
                 "{} needs its free API key connected first. Click 'Add Live AI Keys' at the top right (or pick 'solroute-demo-free' in the model dropdown to chat immediately with zero keys!).",
                 route.provider_name
@@ -1214,6 +1402,10 @@ async fn chat_completions_handler(
         )));
     }
 
+    {
+        let db = state.db.lock().await;
+        let _ = record_evidence(&db, note(EvidenceKind::RequestOk), now_unix_ts());
+    }
     let provider_header = HeaderValue::from_str(&route.provider_id)
         .unwrap_or_else(|_| HeaderValue::from_static("unknown"));
     let trust_header = HeaderValue::from_str(&route.trust_score.to_string())
@@ -1234,7 +1426,7 @@ async fn chat_completions_handler(
                 compute_token_cost_micros(total_tokens, route.price_micros_per_million);
             let settled = {
                 let db = state.db.lock().await;
-                settle_reservation(&db, &reservation_id, actual_micros, fee_bps, now_unix_ts())?
+                settle_with_split(&db, &reservation_id, Some(&route.provider_id), actual_micros, fee_bps, now_unix_ts())?
             };
 
             let charged_header = HeaderValue::from_str(&settled.charged_micros.to_string())
@@ -1260,6 +1452,7 @@ async fn chat_completions_handler(
             let guard = StreamSettlementGuard {
                 state: state.clone(),
                 reservation_id,
+                provider_id: route.provider_id.clone(),
                 price_micros_per_million: route.price_micros_per_million,
                 fee_bps,
                 observed_tokens: 0,

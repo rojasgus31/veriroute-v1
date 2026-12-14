@@ -7,7 +7,7 @@ use app_config::SolanaCluster;
 use app_db::ApiKeyRow;
 use axum::{
     extract::{Path as AxumPath, Query, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -308,25 +308,34 @@ pub struct DemoKeyRequest {
 
 pub async fn issue_demo_key_handler(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<DemoKeyRequest>,
 ) -> Result<Json<Value>, GatewayError> {
-    if !state.brand().free_tier_demo_mode {
-        return Err(GatewayError::Unauthorized(
-            "demo key issuance is disabled outside free_tier_demo_mode".to_string(),
-        ));
-    }
+    let live = !state.brand().free_tier_demo_mode;
+    let wallet_input = req.owner_wallet.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let (owner_wallet, balance_micros, prefix) = if live {
+        state.require_operator(&headers)?;
+        let wallet = wallet_input.ok_or_else(|| {
+            GatewayError::InvalidRequest("owner_wallet is required in live mode".into())
+        })?;
+        if bs58::decode(wallet).into_vec().map(|b| b.len()) != Ok(32) {
+            return Err(GatewayError::InvalidRequest("owner_wallet is not a Solana address".into()));
+        }
+        // shortcut: operator-granted test credit from env; replace with verified Devnet payments.
+        let usd: f64 = std::env::var("SOLROUTE_STARTER_CREDIT_USD")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|v: &f64| (0.0..=100.0).contains(v))
+            .unwrap_or(0.5);
+        (wallet.to_string(), (usd * 1_000_000.0).round() as i64, "vr_live")
+    } else {
+        let wallet = wallet_input.unwrap_or("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
+        (wallet.to_string(), 500_000, "vr_demo")
+    };
 
-    let owner_wallet = req
-        .owner_wallet
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU")
-        .to_string();
-
-    let raw_key = format!("vr_demo_{}", Uuid::new_v4().simple());
-    let key_id = format!("key_demo_{}", Uuid::new_v4().simple());
-    let demo_balance_micros: i64 = 500_000;
+    let raw_key = format!("{prefix}_{}", Uuid::new_v4().simple());
+    let key_id = format!("key_{prefix}_{}", Uuid::new_v4().simple());
+    let demo_balance_micros = balance_micros;
 
     {
         let db = state.db_mutex().lock().await;
@@ -344,9 +353,9 @@ pub async fn issue_demo_key_handler(
         "api_key": raw_key,
         "owner_wallet": owner_wallet,
         "balance_micros": demo_balance_micros,
-        "balance_usd": 0.50,
+        "balance_usd": app_config::micros_to_usd(demo_balance_micros),
         "points_accrued": 0,
-        "note": "Session initialized with $0.50 Devnet compute balance."
+        "note": if live { "Live session: operator-granted Devnet test credit." } else { "Demo session with Devnet test balance." }
     })))
 }
 

@@ -17,9 +17,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{proxy::UpstreamPayload, AppState, GatewayError};
-
-pub const FINGERPRINT_TRUST_PENALTY: i64 = 35;
+use crate::{
+    proxy::UpstreamPayload,
+    reputation::{evidence, record_evidence, reputation_of, AUDIT_EVIDENCE_WINDOW_SECS},
+    AppState, GatewayError,
+};
+use app_db::EvidenceKind;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RunAuditRequest {
@@ -104,9 +107,16 @@ pub fn build_provider_aware_probe(
 pub async fn run_provider_audit_handler(
     State(state): State<Arc<AppState>>,
     Json(req): Json<RunAuditRequest>,
-) -> Result<Json<AuditRunOutcome>, GatewayError> {
+) -> Result<Json<Value>, GatewayError> {
     let outcome = execute_provider_audit(&state, req).await?;
-    Ok(Json(outcome))
+    let mut body = serde_json::to_value(outcome).unwrap_or(Value::Null);
+    // The trap link is the only thing that can breach a provider. Outside the demo nobody may hold it.
+    if !state.brand().free_tier_demo_mode {
+        if let Some(obj) = body.as_object_mut() {
+            obj.remove("canary_trap_path");
+        }
+    }
+    Ok(Json(body))
 }
 
 pub async fn execute_provider_audit(
@@ -211,7 +221,7 @@ pub async fn execute_provider_audit(
     let (canary_breached, updated_trust_score, attestation) = {
         let db = state.db_mutex().lock().await;
         let conn = db.connection();
-        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let tx = crate::ledger::ImmediateTx::begin(conn)?;
 
         let current_state: Result<(i64, i64), rusqlite::Error> = conn.query_row(
             "SELECT p.trust_score, cr.canary_triggered
@@ -222,7 +232,7 @@ pub async fn execute_provider_audit(
             |r| Ok((r.get(0)?, r.get(1)?)),
         );
 
-        let (curr_trust, triggered_flag) = match current_state {
+        let (_cached_trust, triggered_flag) = match current_state {
             Ok(v) => v,
             Err(e) => {
                 let _ = conn.execute_batch("ROLLBACK");
@@ -231,13 +241,6 @@ pub async fn execute_provider_audit(
         };
 
         let is_breached = triggered_flag != 0;
-        let next_trust = if is_breached {
-            0
-        } else if fingerprint_passed {
-            (curr_trust + 1).min(100)
-        } else {
-            (curr_trust - FINGERPRINT_TRUST_PENALTY).max(0)
-        };
 
         let payload = AuditAttestationPayload {
             schema: AUDIT_ATTESTATION_SCHEMA.to_string(),
@@ -260,13 +263,28 @@ pub async fn execute_provider_audit(
             }
         };
 
-        if let Err(e) = conn.execute(
-            "UPDATE providers SET trust_score = ?1 WHERE id = ?2",
-            params![next_trust, provider_id],
-        ) {
-            let _ = conn.execute_batch("ROLLBACK");
-            return Err(GatewayError::Sqlite(e));
-        }
+        let now = now_unix_ts();
+        let recorded = (|| -> Result<_, GatewayError> {
+            let recent: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM evidence_events
+                 WHERE provider_id = ?1 AND kind IN ('probe_pass', 'probe_fail') AND created_at > ?2",
+                params![provider_id, now - AUDIT_EVIDENCE_WINDOW_SECS],
+                |r| r.get(0),
+            )?;
+            if recent > 0 {
+                return reputation_of(&db, &provider_id, now);
+            }
+            let kind = if fingerprint_passed { EvidenceKind::ProbePass } else { EvidenceKind::ProbeFail };
+            let row = evidence(&provider_id, &model_slug, kind, 1, latency_ms, Some(signed.signature_base58.clone()), now);
+            record_evidence(&db, row, now)
+        })();
+        let next_trust = match recorded {
+            Ok(rep) => rep.score,
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        };
 
         if let Err(e) = conn.execute(
             "UPDATE provider_models SET avg_latency_ms = ?1 WHERE provider_id = ?2 AND model_slug = ?3",
@@ -303,7 +321,7 @@ pub async fn execute_provider_audit(
             }
         }
 
-        conn.execute_batch("COMMIT")?;
+        tx.commit()?;
         (is_breached, next_trust, signed)
     };
 
@@ -346,13 +364,13 @@ pub async fn canary_trap_handler(
     let breached = {
         let db = state.db_mutex().lock().await;
         let conn = db.connection();
-        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let tx = crate::ledger::ImmediateTx::begin(conn)?;
 
         let existing: Option<(String, String, String, i64, i64)> = conn
             .query_row(
                 "SELECT id, provider_id, model_slug, fingerprint_passed, latency_ms
                  FROM canary_runs
-                 WHERE canary_token = ?1",
+                 WHERE canary_token = ?1 AND canary_triggered = 0",
                 params![canary_token.trim()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
@@ -360,6 +378,7 @@ pub async fn canary_trap_handler(
 
         if let Some((audit_id, provider_id, model_slug, fp_flag, latency_ms)) = existing {
             let now = now_unix_ts();
+            let breach_model = model_slug.clone();
             let breach_payload = AuditAttestationPayload {
                 schema: AUDIT_ATTESTATION_SCHEMA.to_string(),
                 cluster: state.brand().solana_cluster.as_str().to_string(),
@@ -396,17 +415,13 @@ pub async fn canary_trap_handler(
                 return Err(GatewayError::Sqlite(e));
             }
 
-            if let Err(e) = conn.execute(
-                "UPDATE providers
-                 SET trust_score = 0, canary_breached = 1
-                 WHERE id = ?1",
-                params![provider_id],
-            ) {
+            let breach = evidence(&provider_id, &breach_model, EvidenceKind::Breach, 1, latency_ms, Some(breach_sig.clone()), now);
+            if let Err(e) = record_evidence(&db, breach, now) {
                 let _ = conn.execute_batch("ROLLBACK");
-                return Err(GatewayError::Sqlite(e));
+                return Err(e);
             }
 
-            conn.execute_batch("COMMIT")?;
+            tx.commit()?;
             true
         } else {
             conn.execute_batch("ROLLBACK")?;
@@ -459,8 +474,6 @@ pub async fn list_audits_handler(
             "canary_breached": r.get::<_, i64>(6)? != 0,
             "attestation_signature": r.get::<_, Option<String>>(7)?,
             "latency_ms": r.get::<_, i64>(8)?,
-            "triggered_ip": r.get::<_, Option<String>>(9)?,
-            "triggered_user_agent": r.get::<_, Option<String>>(10)?,
             "created_at": r.get::<_, i64>(11)?,
             "triggered_at": r.get::<_, Option<i64>>(12)?,
         }))
@@ -468,7 +481,13 @@ pub async fn list_audits_handler(
 
     let mut audits = Vec::new();
     for row in rows {
-        audits.push(row?);
+        let mut audit = row?;
+        if !state.brand().free_tier_demo_mode {
+            if let Some(obj) = audit.as_object_mut() {
+                obj.remove("canary_trap_path");
+            }
+        }
+        audits.push(audit);
     }
 
     Ok(Json(json!({

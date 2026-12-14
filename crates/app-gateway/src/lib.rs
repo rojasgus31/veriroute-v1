@@ -3,6 +3,7 @@ pub mod cache;
 pub mod landing_ui;
 pub mod ledger;
 pub mod proxy;
+pub mod reputation;
 pub mod studio_ui;
 pub mod verification;
 
@@ -20,7 +21,7 @@ use thiserror::Error;
 pub use cache::{TtlCache, DEFAULT_CACHE_TTL_SECS};
 pub use ledger::{
     apply_routing_fee_micros, compute_token_cost_micros, hash_api_key, reserve_credit,
-    settle_reservation, SettlementOutcome,
+    settle_reservation, settle_with_split, split_charge, RevenueSplit, SettlementOutcome,
 };
 pub use proxy::{
     build_router, dispatch_request, AppState, InProcessRouterUpstream, ReqwestUpstream,
@@ -28,7 +29,7 @@ pub use proxy::{
 };
 pub use verification::{
     build_canary_and_fingerprint_probe, evaluate_fingerprint_output, execute_provider_audit,
-    AuditRunOutcome, RunAuditRequest, FINGERPRINT_TRUST_PENALTY,
+    AuditRunOutcome, RunAuditRequest,
 };
 
 #[derive(Debug, Error)]

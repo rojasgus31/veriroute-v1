@@ -79,3 +79,26 @@ fn initializes_all_seven_tables_and_enforces_replay_and_canary_uniqueness() {
         "foreign_keys pragma must reject unknown provider_id"
     );
 }
+
+#[test]
+fn evidence_rows_round_trip_in_order() {
+    use app_db::{EvidenceKind, EvidenceRow};
+    let db = Database::open_in_memory().unwrap();
+    db.insert_provider(&ProviderRow {
+        id: "p1".into(), name: "P".into(), endpoint_url: "https://p.test/v1".into(),
+        payout_wallet: None, model_creator_wallet: None, trust_score: 50,
+        canary_breached: false, is_seeded: false, created_at: 0,
+    })
+    .unwrap();
+    for (id, at, kind) in [("e3", 30, EvidenceKind::Breach), ("e1", 10, EvidenceKind::RequestOk), ("e2", 20, EvidenceKind::ProbeFail)] {
+        db.insert_evidence(&EvidenceRow {
+            id: id.into(), provider_id: "p1".into(), model_slug: "m".into(), kind,
+            tier: 1, latency_ms: 5, evidence_hash: None, created_at: at,
+        })
+        .unwrap();
+    }
+    let rows = db.list_evidence("p1").unwrap();
+    let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["e1", "e2", "e3"]);
+    assert_eq!(rows[2].kind, EvidenceKind::Breach);
+}

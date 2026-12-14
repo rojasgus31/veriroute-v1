@@ -48,6 +48,51 @@ pub struct ProviderModelRow {
     pub is_free_demo: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EvidenceKind {
+    ProbePass,
+    ProbeFail,
+    RequestOk,
+    RequestError,
+    Breach,
+}
+
+impl EvidenceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProbePass => "probe_pass",
+            Self::ProbeFail => "probe_fail",
+            Self::RequestOk => "request_ok",
+            Self::RequestError => "request_error",
+            Self::Breach => "breach",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Option<Self> {
+        Some(match s {
+            "probe_pass" => Self::ProbePass,
+            "probe_fail" => Self::ProbeFail,
+            "request_ok" => Self::RequestOk,
+            "request_error" => Self::RequestError,
+            "breach" => Self::Breach,
+            _ => return None,
+        })
+    }
+}
+
+/// One immutable observation about a provider. Reputation is computed only from these.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceRow {
+    pub id: String,
+    pub provider_id: String,
+    pub model_slug: String,
+    pub kind: EvidenceKind,
+    pub tier: i64,
+    pub latency_ms: i64,
+    pub evidence_hash: Option<String>,
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiKeyRow {
     pub id: String,
@@ -246,6 +291,31 @@ impl Database {
                  triggered_at INTEGER
              );
 
+             CREATE TABLE IF NOT EXISTS revenue_splits (
+                 reservation_id TEXT PRIMARY KEY NOT NULL REFERENCES credit_reservations(id),
+                 provider_id TEXT NOT NULL REFERENCES providers(id),
+                 provider_wallet TEXT,
+                 provider_micros INTEGER NOT NULL,
+                 creator_wallet TEXT,
+                 creator_micros INTEGER NOT NULL,
+                 protocol_micros INTEGER NOT NULL,
+                 charged_micros INTEGER NOT NULL,
+                 created_at INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS evidence_events (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 provider_id TEXT NOT NULL REFERENCES providers(id),
+                 model_slug TEXT NOT NULL,
+                 kind TEXT NOT NULL,
+                 tier INTEGER NOT NULL,
+                 latency_ms INTEGER NOT NULL,
+                 evidence_hash TEXT,
+                 created_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_evidence_provider_time
+                 ON evidence_events (provider_id, created_at);
+
              CREATE TABLE IF NOT EXISTS points_ledger (
                  id TEXT PRIMARY KEY NOT NULL,
                  wallet_or_key_id TEXT NOT NULL,
@@ -345,6 +415,47 @@ impl Database {
             }
             Err(other) => Err(DbError::Sqlite(other)),
         }
+    }
+
+    pub fn insert_evidence(&self, row: &EvidenceRow) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO evidence_events (
+                id, provider_id, model_slug, kind, tier, latency_ms, evidence_hash, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                row.id, row.provider_id, row.model_slug, row.kind.as_str(),
+                row.tier, row.latency_ms, row.evidence_hash, row.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_evidence(&self, provider_id: &str) -> Result<Vec<EvidenceRow>, DbError> {
+        self.list_evidence_since(provider_id, i64::MIN)
+    }
+
+    /// Events at or after `since`, plus every breach however old.
+    pub fn list_evidence_since(&self, provider_id: &str, since: i64) -> Result<Vec<EvidenceRow>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, provider_id, model_slug, kind, tier, latency_ms, evidence_hash, created_at
+             FROM evidence_events
+             WHERE provider_id = ?1 AND (created_at >= ?2 OR kind = 'breach')
+             ORDER BY created_at, rowid",
+        )?;
+        let rows = stmt.query_map(params![provider_id, since], |r| {
+            let kind: String = r.get(3)?;
+            Ok(EvidenceRow {
+                id: r.get(0)?,
+                provider_id: r.get(1)?,
+                model_slug: r.get(2)?,
+                kind: EvidenceKind::from_db(&kind).ok_or(rusqlite::Error::InvalidQuery)?,
+                tier: r.get(4)?,
+                latency_ms: r.get(5)?,
+                evidence_hash: r.get(6)?,
+                created_at: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn insert_canary_run(&self, row: &CanaryRunRow) -> Result<(), DbError> {

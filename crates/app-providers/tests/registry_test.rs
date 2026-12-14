@@ -102,6 +102,15 @@ fn excludes_canary_breached_or_low_trust_providers_even_when_free() {
 }
 
 #[test]
+fn live_mode_seeds_nothing() {
+    let db = Database::open_in_memory().unwrap();
+    let env = HashMap::from([("FREE_TIER_DEMO_MODE".to_string(), "false".to_string())]);
+    let cfg = get_brand_config_from_map(&env);
+    assert_eq!(seed_database(&db, &cfg).unwrap(), 0);
+    assert!(select_best_route_from_db(&db, "llama-3.3-70b", false).is_err());
+}
+
+#[test]
 fn seeds_zero_cost_demo_catalog_and_onboards_external_provider_into_sqlite() {
     let db = Database::open_in_memory().unwrap();
     let cfg = get_brand_config_from_map(&HashMap::new());
@@ -158,7 +167,8 @@ fn seeds_zero_cost_demo_catalog_and_onboards_external_provider_into_sqlite() {
     .expect("valid external provider should onboard cleanly");
 
     assert_eq!(good_reg.endpoint_url, format!("{tls}://indie-cluster.test/v1"));
-    assert_eq!(good_reg.trust_score, 85);
+    // a new provider has no evidence yet, so it starts at the unrated prior
+    assert_eq!(good_reg.trust_score, 50);
 
     let custom_route = select_best_route_from_db(&db, "custom-coder-32b", true)
         .expect("newly onboarded model route should resolve");

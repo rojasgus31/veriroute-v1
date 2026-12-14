@@ -11,17 +11,16 @@ use tokio::net::TcpListener;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let brand = get_brand_config();
-    let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "solroute.db".to_string());
+    let default_db = if brand.free_tier_demo_mode { "solroute.db" } else { "live.db" };
+    let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| default_db.to_string());
     let db = Database::open(&db_path)?;
     seed_database(&db, &brand)?;
 
     if brand.free_tier_demo_mode {
         for spec in free_demo_catalog() {
             let _ = db.connection().execute(
-                "UPDATE providers
-                 SET trust_score = ?1, name = ?2
-                 WHERE id = ?3 AND is_seeded = 1 AND canary_breached = 0 AND trust_score < ?1",
-                params![spec.trust_score, spec.name, spec.id],
+                "UPDATE providers SET name = ?1 WHERE id = ?2 AND is_seeded = 1",
+                params![spec.name, spec.id],
             );
         }
     }

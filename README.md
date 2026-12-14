@@ -54,6 +54,17 @@ npm run dev
 
 ## Gateway HTTP Endpoints (`crates/app-gateway`)
 
+**Connect a custom provider locally:** Start the demo gateway with a private
+`SOLROUTE_OPERATOR_TOKEN` in its process environment. In Studio, register the
+provider with its HTTPS API base URL (for OpenAI: `https://api.openai.com/v1`),
+exact upstream chat model ID, and the required payout wallet. Under **Live AI
+Keys**, select the registered destination, enter the operator token and the
+provider's API key, then save. The gateway appends `/chat/completions`; it
+supports bearer-authenticated compatible endpoints and keyless providers.
+Runtime keys are memory-only. Clearing a key removes it for this run; a preset
+environment key is loaded again on restart. `UPSTREAM_API_KEY` is no longer
+shared across providers. API usage is billed by your provider.
+
 - `GET /` — Built-in interactive dark-mode **Shadow API Truth Board** & `x402` playground
 - `GET /health` — Cluster, token symbols, fee basis points, and demo-mode health status
 - `GET /v1/models` — OpenAI-compatible model catalog (cached 20s TTL, excludes canary-breached providers)
