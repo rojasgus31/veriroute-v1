@@ -1,5 +1,5 @@
 # Multi-stage $0 Free-Tier Container Build for SunRoute Rust Gateway (Render / Koyeb / Fly.io)
-FROM rust:1.85-bookworm AS builder
+FROM rust:bookworm AS builder
 WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
@@ -22,6 +22,7 @@ ENV FREE_TIER_DEMO_MODE=true
 ENV APP_BRAND_NAME=SunRoute
 ENV APP_TOKEN_SYMBOL=SUNR
 ENV APP_CREDIT_SYMBOL=USDC
+ENV APP_DOMAIN=sunroute.xyz
 
 EXPOSE 8080
 CMD ["/app/app-gateway"]
