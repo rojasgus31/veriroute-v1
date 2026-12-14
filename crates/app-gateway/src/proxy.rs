@@ -1642,7 +1642,8 @@ async fn leaderboard_handler(
                 is_seeded,
                 created_at,
                 payout_wallet,
-                model_creator_wallet
+                model_creator_wallet,
+                endpoint_url
              FROM providers
              ORDER BY canary_breached ASC, trust_score DESC, name ASC",
         )?;
@@ -1661,6 +1662,7 @@ async fn leaderboard_handler(
                 "created_at": r.get::<_, i64>(5)?,
                 "payout_wallet": r.get::<_, Option<String>>(6)?,
                 "model_creator_wallet": r.get::<_, Option<String>>(7)?,
+                "endpoint_url": r.get::<_, String>(8)?,
             }))
         })?;
 

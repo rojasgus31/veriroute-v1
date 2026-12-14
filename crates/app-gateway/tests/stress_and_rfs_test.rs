@@ -480,3 +480,34 @@ async fn admin_api_token_locks_runtime_operator_key_endpoint_in_production() {
     assert_eq!(status_json["admin_token_required"], true);
     assert_eq!(status_json["configured"]["gemini"], true);
 }
+
+#[tokio::test]
+async fn studio_can_save_a_key_using_the_listed_provider_destination() {
+    let db = Database::open_in_memory().unwrap();
+    db.connection().execute(
+        "INSERT INTO providers (id, name, endpoint_url, created_at)
+         VALUES ('prov_studio', 'Studio provider', 'https://provider.test/v1', 0)",
+        [],
+    ).unwrap();
+    let state = Arc::new(AppState::with_mock_upstream(
+        get_brand_config_from_map(&HashMap::new()), db, Router::new(),
+    ));
+    state.set_admin_token(Some("test-operator".into()));
+    let router = build_router(state.clone());
+    let response = dispatch_request(&router, Request::get("/v1/providers/leaderboard")
+        .body(Body::empty()).unwrap()).await;
+    let listings: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    let provider = &listings["providers"][0];
+    assert_eq!(provider["endpoint_url"], "https://provider.test/v1");
+    let response = dispatch_request(&router, Request::post("/v1/admin/provider-keys")
+        .header(header::AUTHORIZATION, "Bearer test-operator")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::json!({
+            "provider_id": provider["provider_id"],
+            "endpoint_url": provider["endpoint_url"],
+            "api_key": "test-upstream-key",
+        }).to_string())).unwrap()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(state.resolve_operator_key("prov_studio").as_deref(), Some("test-upstream-key"));
+}
