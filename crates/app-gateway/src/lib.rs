@@ -1,7 +1,9 @@
 pub mod blinks_and_ui;
 pub mod cache;
+pub mod free_catalog;
 pub mod landing_ui;
 pub mod ledger;
+mod marketplace;
 pub mod proxy;
 pub mod studio_ui;
 pub mod verification;
@@ -45,6 +47,9 @@ pub enum GatewayError {
     #[error("unauthorized: {0}")]
     Unauthorized(String),
 
+    #[error("{0}")]
+    RateLimited(&'static str),
+
     #[error("invalid request: {0}")]
     InvalidRequest(String),
 
@@ -86,6 +91,7 @@ impl IntoResponse for GatewayError {
                 })),
             ),
             Self::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "unauthorized", None),
+            Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited", None),
             Self::InvalidRequest(_) => (StatusCode::BAD_REQUEST, "invalid_request", None),
             Self::ReservationNotFound(_) => (StatusCode::NOT_FOUND, "reservation_not_found", None),
             Self::AlreadySettled(_) => (StatusCode::CONFLICT, "already_settled", None),

@@ -184,6 +184,24 @@ pub fn select_best_route_from_db(
     model_slug: &str,
     require_zero_retention: bool,
 ) -> Result<RouteCandidate, ProviderError> {
+    select_route_from_db(db, model_slug, require_zero_retention, false)
+}
+
+/// Looks up an explicitly enabled provider-declared free listing by its ID.
+pub fn select_declared_free_listing(
+    db: &Database,
+    listing_id: &str,
+    require_zero_retention: bool,
+) -> Result<RouteCandidate, ProviderError> {
+    select_route_from_db(db, listing_id, require_zero_retention, true)
+}
+
+fn select_route_from_db(
+    db: &Database,
+    identifier: &str,
+    require_zero_retention: bool,
+    marketplace: bool,
+) -> Result<RouteCandidate, ProviderError> {
     let mut stmt = db.connection().prepare(
         "SELECT
             p.id,
@@ -198,10 +216,15 @@ pub fn select_best_route_from_db(
             pm.supports_zero_retention
          FROM provider_models pm
          INNER JOIN providers p ON p.id = pm.provider_id
-         WHERE pm.model_slug = ?1",
+         WHERE (?2 = 0 AND pm.model_slug = ?1 AND NOT EXISTS (
+                    SELECT 1 FROM marketplace_provider_owners WHERE provider_id = p.id
+                ))
+            OR (?2 = 1 AND pm.id = ?1 AND EXISTS (
+                    SELECT 1 FROM declared_free_listings WHERE listing_id = pm.id
+                ))",
     )?;
 
-    let rows = stmt.query_map(params![model_slug], |r| {
+    let rows = stmt.query_map(params![identifier, marketplace], |r| {
         Ok(RouteCandidate {
             provider_id: r.get(0)?,
             provider_name: r.get(1)?,

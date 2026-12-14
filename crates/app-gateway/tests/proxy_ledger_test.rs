@@ -18,6 +18,334 @@ use axum::{
 use bytes::Bytes;
 use futures_util::stream;
 
+#[tokio::test]
+async fn provider_management_requires_the_separate_management_secret() {
+    let upstream = Router::new().route(
+        "/v1/chat/completions",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            Json(serde_json::json!({
+                "choices": [{"message": {"content": body["model"]}}],
+                "usage": {"total_tokens": 2}
+            }))
+        }),
+    );
+    let state = Arc::new(AppState::with_mock_upstream(
+        get_brand_config_from_map(&HashMap::new()), Database::open_in_memory().unwrap(), upstream,
+    ));
+    let router = build_router(state.clone());
+    let issue = || Request::post("/v1/marketplace/sessions")
+        .extension(axum::extract::ConnectInfo("192.0.2.2:1234".parse::<std::net::SocketAddr>().unwrap()))
+        .body(Body::empty()).unwrap();
+    let response = dispatch_request(&router, issue()).await;
+    let session: serde_json::Value = serde_json::from_slice(
+        &to_bytes(response.into_body(), 4096).await.unwrap(),
+    ).unwrap();
+    let buyer = session["api_key"].as_str().unwrap();
+    let request = |method: &str, path: &str, token: &str, body: serde_json::Value| {
+        Request::builder().method(method).uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string())).unwrap()
+    };
+    let registration = dispatch_request(&router, request(
+        "POST", "/v1/marketplace/providers", buyer,
+        serde_json::json!({"name": "Independent", "endpoint_url": "https://provider.test/v1"}),
+    )).await;
+    assert_eq!(registration.status(), StatusCode::CREATED);
+    let provider: serde_json::Value = serde_json::from_slice(
+        &to_bytes(registration.into_body(), 4096).await.unwrap(),
+    ).unwrap();
+    let id = provider["provider_id"].as_str().unwrap();
+    let secret = provider["management_key"].as_str().unwrap();
+    let path = format!("/v1/marketplace/providers/{id}/models/helper");
+    let listing = serde_json::json!({"upstream_model_id": "helper-v1", "enabled": true});
+    assert_eq!(dispatch_request(&router, request("PUT", &path, buyer, listing.clone())).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(dispatch_request(&router, request("PUT", &path, secret, listing)).await.status(), StatusCode::NO_CONTENT);
+    let second = format!("/v1/marketplace/providers/{id}/models/second");
+    assert_eq!(dispatch_request(&router, request("PUT", &second, secret,
+        serde_json::json!({"upstream_model_id": "helper-v2", "enabled": true}),
+    )).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(dispatch_request(&router, request("PUT", &second, secret,
+        serde_json::json!({"upstream_model_id": "replacement", "enabled": true}),
+    )).await.status(), StatusCode::BAD_REQUEST);
+    {
+        let db = state.db_mutex().lock().await;
+        db.connection().execute(
+            "INSERT INTO canary_runs (id, provider_id, model_slug, canary_token, fingerprint_passed,
+              latency_ms, attestation_signature, triggered_ip, triggered_user_agent, created_at)
+             VALUES ('test-audit', ?1, 'second', 'test-private-token', 1, 70, 'test-signature',
+                     '192.0.2.25', 'private-caller', 0)",
+            [id],
+        ).unwrap();
+    }
+    for path in ["/v1/audits".to_string(), format!("/v1/marketplace/providers/{id}/evidence")] {
+        let response = dispatch_request(&router, Request::get(&path).body(Body::empty()).unwrap()).await;
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(!text.contains("test-private-token"));
+        assert!(!text.contains("192.0.2.25"));
+        assert!(!text.contains("private-caller"));
+        assert_eq!(text.contains("test-audit"), path.ends_with("/evidence"));
+    }
+    assert_eq!(dispatch_request(&router, request("PUT", &path, secret,
+        serde_json::json!({"upstream_model_id": "helper-v1", "enabled": false}),
+    )).await.status(), StatusCode::NO_CONTENT);
+    let response = dispatch_request(&router, Request::get("/v1/marketplace/models").body(Body::empty()).unwrap()).await;
+    let models: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(models["data"].as_array().unwrap().len(), 1);
+    assert_eq!(models["data"][0]["model_slug"], "second");
+
+    let response = dispatch_request(&router, issue()).await;
+    let another_session: serde_json::Value = serde_json::from_slice(
+        &to_bytes(response.into_body(), 4096).await.unwrap(),
+    ).unwrap();
+    let other_buyer = another_session["api_key"].as_str().unwrap();
+    let other_provider = dispatch_request(&router, request(
+        "POST", "/v1/marketplace/providers", other_buyer,
+        serde_json::json!({"name": "Other independent", "endpoint_url": "https://other.test/v1"}),
+    )).await;
+    assert_eq!(other_provider.status(), StatusCode::CREATED);
+    let other: serde_json::Value = serde_json::from_slice(
+        &to_bytes(other_provider.into_body(), 4096).await.unwrap(),
+    ).unwrap();
+    let other_id = other["provider_id"].as_str().unwrap();
+    let other_secret = other["management_key"].as_str().unwrap();
+    let listing = serde_json::json!({"upstream_model_id": "another-model-v2", "enabled": true});
+    let other_path = format!("/v1/marketplace/providers/{other_id}/models/second");
+    assert_eq!(dispatch_request(&router, request("PUT", &other_path, secret, listing.clone())).await.status(),
+        StatusCode::UNAUTHORIZED);
+    assert_eq!(dispatch_request(&router, request("PUT", &other_path, other_secret, listing)).await.status(),
+        StatusCode::NO_CONTENT);
+    for (provider_id, upstream_id) in [(id, "helper-v2"), (other_id, "another-model-v2")] {
+        let response = dispatch_request(&router, request(
+            "POST", "/v1/marketplace/chat/completions", buyer,
+            serde_json::json!({"model": format!("{provider_id}:second"), "messages": [{"role": "user", "content": "hello"}]}),
+        )).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["x-provider-id"], provider_id);
+        let received: serde_json::Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 4096).await.unwrap(),
+        ).unwrap();
+        assert_eq!(received["choices"][0]["message"]["content"], upstream_id);
+    }
+    let response = dispatch_request(&router, request(
+        "GET", "/v1/marketplace/requests", other_buyer, serde_json::Value::Null,
+    )).await;
+    let history: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(history["data"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn marketplace_transport_rejects_non_public_destinations_before_connecting() {
+    use app_gateway::{ReqwestUpstream, UpstreamTransport};
+
+    let transport = ReqwestUpstream::new();
+    for endpoint in ["https://127.0.0.1:1/v1", "https://[::ffff:127.0.0.1]:1/v1"] {
+        let result = transport
+            .send_marketplace_completion("test", endpoint, &serde_json::json!({}), false)
+            .await;
+        assert!(matches!(result, Err(error) if error.contains("public HTTPS")), "{endpoint}");
+    }
+}
+
+#[tokio::test]
+async fn walletless_marketplace_sessions_are_rate_limited_and_cannot_use_legacy_chat() {
+    let state = Arc::new(AppState::with_mock_upstream(
+        get_brand_config_from_map(&HashMap::new()), Database::open_in_memory().unwrap(), Router::new(),
+    ));
+    let router = build_router(state);
+    let issue = || Request::post("/v1/marketplace/sessions")
+        .extension(axum::extract::ConnectInfo("192.0.2.1:1234".parse::<std::net::SocketAddr>().unwrap()))
+        .body(Body::empty()).unwrap();
+    let first = dispatch_request(&router, issue()).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let body = to_bytes(first.into_body(), 4096).await.unwrap();
+    let session: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let bearer = session["api_key"].as_str().unwrap();
+    let legacy = Request::post("/v1/chat/completions")
+        .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"model":"anything"}"#)).unwrap();
+    assert_eq!(dispatch_request(&router, legacy).await.status(), StatusCode::UNAUTHORIZED);
+    for _ in 1..10 {
+        assert_eq!(dispatch_request(&router, issue()).await.status(), StatusCode::CREATED);
+    }
+    assert_eq!(dispatch_request(&router, issue()).await.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn marketplace_request_quota_survives_router_restart_and_expiry_blocks_access() {
+    let path = std::env::temp_dir().join(format!("marketplace-quota-{}.db", uuid::Uuid::new_v4()));
+    let build = || {
+        let db = Database::open(&path).unwrap();
+        build_router(Arc::new(AppState::with_mock_upstream(
+            get_brand_config_from_map(&HashMap::new()), db, Router::new(),
+        )))
+    };
+    let router = build();
+    let response = dispatch_request(&router, Request::post("/v1/marketplace/sessions")
+        .extension(axum::extract::ConnectInfo("192.0.2.3:1234".parse::<std::net::SocketAddr>().unwrap()))
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let session: serde_json::Value = serde_json::from_slice(
+        &to_bytes(response.into_body(), 4096).await.unwrap(),
+    ).unwrap();
+    let bearer = session["api_key"].as_str().unwrap();
+    let completion = || Request::post("/v1/marketplace/chat/completions")
+        .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"model":"missing","messages":[{"role":"user","content":"hi"}]}"#)).unwrap();
+    for _ in 0..30 {
+        assert_eq!(dispatch_request(&router, completion()).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+    drop(router);
+    let router = build();
+    assert_eq!(dispatch_request(&router, completion()).await.status(), StatusCode::TOO_MANY_REQUESTS);
+    let db = Database::open(&path).unwrap();
+    db.connection().execute("UPDATE marketplace_sessions SET issued_at = 0", []).unwrap();
+    assert_eq!(dispatch_request(&router, completion()).await.status(), StatusCode::UNAUTHORIZED);
+    drop(db);
+    drop(router);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn marketplace_only_dispatches_enabled_keyless_free_listings() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let db = Database::open_in_memory().unwrap();
+    db.connection().execute_batch(
+        "INSERT INTO providers (id, name, endpoint_url, created_at)
+         VALUES ('independent', 'Independent', 'https://provider.test/v1', 0);
+         INSERT INTO provider_models (id, provider_id, model_slug, upstream_model_id, price_micros_per_million)
+         VALUES ('independent:free', 'independent', 'free', 'upstream-free', 0),
+                ('independent:paid', 'independent', 'paid', 'upstream-paid', 150),
+                ('independent:unknown', 'independent', 'unknown', 'upstream-unknown', 0),
+                ('independent:keyed', 'independent', 'keyed', 'upstream-keyed', 0),
+                ('independent:busy', 'independent', 'busy', 'upstream-busy', 0),
+                ('independent:broken', 'independent', 'broken', 'upstream-broken', 0);
+         INSERT INTO marketplace_listings (model_id, price_basis, enabled)
+         VALUES ('independent:free', 'provider_declared_free', 1),
+                ('independent:paid', 'provider_declared_free', 1),
+                ('independent:keyed', 'verified_free', 1),
+                ('independent:busy', 'provider_declared_free', 0),
+                ('independent:broken', 'provider_declared_free', 0);",
+    ).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let upstream_calls = Arc::clone(&calls);
+    let upstream = Router::new().route("/v1/chat/completions", post(move |headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>| {
+        async move {
+            assert!(!headers.contains_key(header::AUTHORIZATION));
+            upstream_calls.fetch_add(1, Ordering::Relaxed);
+            if body["model"] == "upstream-busy" {
+                (StatusCode::TOO_MANY_REQUESTS, "provider exhausted").into_response()
+            } else if body["stream"] == true {
+                let text = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n";
+                let end = if body["model"] == "upstream-broken" { "" } else { "data: [DONE]\n\n" };
+                ([(header::CONTENT_TYPE, "text/event-stream")], format!("{text}{end}")).into_response()
+            } else if body["model"] == "upstream-broken" {
+                Json(serde_json::json!({"choices": []})).into_response()
+            } else {
+                Json(serde_json::json!({"choices": [{"message": {"content": "ok"}}]})).into_response()
+            }
+        }
+    }));
+    let state = Arc::new(AppState::with_mock_upstream(
+        get_brand_config_from_map(&HashMap::new()), db, upstream,
+    ));
+    state.set_operator_key("UPSTREAM_API_KEY", "");
+    let router = build_router(state.clone());
+    let issue = Request::post("/v1/marketplace/sessions")
+        .extension(axum::extract::ConnectInfo("192.0.2.1:1234".parse::<std::net::SocketAddr>().unwrap()))
+        .body(Body::empty()).unwrap();
+    let issued = dispatch_request(&router, issue).await;
+    assert_eq!(issued.status(), StatusCode::CREATED);
+    let issued_body = to_bytes(issued.into_body(), 4096).await.unwrap();
+    let session: serde_json::Value = serde_json::from_slice(&issued_body).unwrap();
+    let bearer = session["api_key"].as_str().unwrap();
+    let discover = || Request::get("/v1/marketplace/models").body(Body::empty()).unwrap();
+    let response = dispatch_request(&router, discover()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let listings: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(listings["data"].as_array().unwrap().len(), 1);
+    assert_eq!(listings["data"][0]["id"], "independent:free");
+    assert_eq!(listings["data"][0]["price_basis"], "provider_declared_free");
+    let request = |listing: &str, stream: bool| {
+        Request::post("/v1/marketplace/chat/completions")
+            .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::json!({
+                "model": listing, "stream": stream, "messages": [{"role": "user", "content": "hi"}]
+            }).to_string()))
+            .unwrap()
+    };
+    let response = dispatch_request(&router, request("independent:free", false)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-charged-micros"], "0");
+    let history = |key: &str| Request::get("/v1/marketplace/requests")
+        .header(header::AUTHORIZATION, format!("Bearer {key}"))
+        .body(Body::empty()).unwrap();
+    let response = dispatch_request(&router, history(bearer)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response_body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let records: serde_json::Value = serde_json::from_slice(&response_body).unwrap();
+    assert_eq!(records["data"][0]["outcome"], "completed");
+    assert_eq!(records["data"][0]["provider_id"], "independent");
+    assert_eq!(records["data"][0]["charged_micros"], 0);
+    assert!(records["data"][0].get("prompt").is_none());
+    assert_eq!(dispatch_request(&router, history("other-key")).await.status(), StatusCode::UNAUTHORIZED);
+    for stream in [false, true] {
+        for listing in ["independent:paid", "independent:unknown", "independent:keyed", "independent:busy"] {
+            assert_ne!(dispatch_request(&router, request(listing, stream)).await.status(), StatusCode::OK);
+        }
+    }
+    state.set_provider_key("independent", "operator-secret");
+    assert_ne!(dispatch_request(&router, request("independent:free", false)).await.status(), StatusCode::OK);
+    state.set_provider_key("independent", "");
+    state.set_operator_key("UPSTREAM_API_KEY", "fallback-secret");
+    assert_ne!(dispatch_request(&router, request("independent:free", true)).await.status(), StatusCode::OK);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    state.set_operator_key("UPSTREAM_API_KEY", "");
+    {
+        let db = state.db_mutex().lock().await;
+        db.connection().execute(
+            "UPDATE marketplace_listings SET enabled = 1 WHERE model_id = 'independent:busy'", [],
+        ).unwrap();
+    }
+    assert_eq!(dispatch_request(&router, request("independent:busy", false)).await.status(), StatusCode::TOO_MANY_REQUESTS);
+    let busy_history = dispatch_request(&router, history(bearer)).await;
+    let records: serde_json::Value = serde_json::from_slice(
+        &to_bytes(busy_history.into_body(), 4096).await.unwrap(),
+    ).unwrap();
+    assert_eq!(records["data"][0]["outcome"], "upstream_rate_limited");
+    assert_eq!(records["data"][0]["charged_micros"], 0);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    {
+        let db = state.db_mutex().lock().await;
+        db.connection().execute(
+            "UPDATE marketplace_listings SET enabled = 1 WHERE model_id = 'independent:broken'", [],
+        ).unwrap();
+    }
+    assert_eq!(dispatch_request(&router, request("independent:broken", false)).await.status(), StatusCode::BAD_GATEWAY);
+    let streamed = dispatch_request(&router, request("independent:free", true)).await;
+    assert_eq!(streamed.status(), StatusCode::OK);
+    assert!(to_bytes(streamed.into_body(), 4096).await.unwrap().ends_with(b"data: [DONE]\n\n"));
+    let truncated = dispatch_request(&router, request("independent:broken", true)).await;
+    assert!(to_bytes(truncated.into_body(), 4096).await.is_err());
+    let history_response = dispatch_request(&router, history(bearer)).await;
+    let records: serde_json::Value = serde_json::from_slice(
+        &to_bytes(history_response.into_body(), 4096).await.unwrap(),
+    ).unwrap();
+    assert_eq!(records["data"][0]["outcome"], "invalid_response");
+    assert_eq!(records["data"][1]["outcome"], "completed");
+    let db = state.db_mutex().lock().await;
+    let reservations: i64 = db.connection().query_row(
+        "SELECT count(*) FROM credit_reservations", [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(reservations, 0);
+}
+
 #[test]
 fn ttl_cache_serves_cached_entries_and_expires_after_ttl() {
     let cache = TtlCache::new(Duration::from_millis(40), 128);

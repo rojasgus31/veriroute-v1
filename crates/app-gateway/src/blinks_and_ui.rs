@@ -399,7 +399,7 @@ pub async fn audit_receipt_svg_handler(
                     cr.fingerprint_passed,
                     cr.canary_triggered,
                     cr.latency_ms,
-                    cr.triggered_user_agent,
+                    NULL,
                     cr.attestation_signature
                  FROM canary_runs cr
                  INNER JOIN providers p ON p.id = cr.provider_id
@@ -484,7 +484,7 @@ fn render_receipt_svg(
     let headline_badge = if canary_breached {
         "CANARY BREACH DETECTED — BANNED"
     } else if fp_passed {
-        "ZERO-RETENTION VERIFIED"
+        "NO CANARY TRIGGER OBSERVED"
     } else {
         "FINGERPRINT DRIFT PENALIZED"
     };
@@ -497,7 +497,7 @@ fn render_receipt_svg(
 
     let breach_detail = if canary_breached {
         format!(
-            "Prompt-logging scraper caught: {}",
+            "Canary URL fetched: {}",
             xml_escape(scraper_ua.unwrap_or("Unauthorized URL fetch"))
         )
     } else {

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use app_config::{micros_to_usd, BrandConfig};
-use app_db::{Database, PaymentChannelRow};
+use app_db::{ApiKeyRow, Database, PaymentChannelRow};
 use app_providers::{
     free_demo_catalog, register_external_provider, select_best_route_from_db, ModelListingInput,
     RegisterProviderInput,
@@ -20,19 +21,19 @@ use app_solana::{
 };
 use axum::{
     body::{to_bytes, Body},
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{header, HeaderMap, HeaderValue, Request, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::{future::poll_fn, stream, Stream, StreamExt};
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use tower_service::Service;
 use uuid::Uuid;
 
@@ -48,6 +49,7 @@ use crate::{
         apply_routing_fee_micros, compute_token_cost_micros, hash_api_key, reserve_credit,
         settle_reservation_for_provider, MODEL_CREATOR_ROYALTY_BPS,
     },
+    marketplace,
     verification::{
         canary_trap_handler, list_audits_handler, run_provider_audit_handler,
         solve_challenge_from_prompt,
@@ -57,6 +59,10 @@ use crate::{
 
 const DEFAULT_MAX_TOKENS_ESTIMATE: i64 = 4_096;
 const MIN_VIABLE_TOKENS_HOLD: i64 = 128;
+const MARKETPLACE_SESSION_SECS: i64 = 24 * 60 * 60;
+pub(crate) const MARKETPLACE_HOUR_SECS: i64 = 60 * 60;
+pub(crate) const MARKETPLACE_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(60);
+const MARKETPLACE_RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
 
 pub type ByteChunkStream = Pin<Box<dyn Stream<Item = Result<Bytes, String>> + Send>>;
 
@@ -79,10 +85,21 @@ pub trait UpstreamTransport: Send + Sync {
         is_stream: bool,
         bearer_secret: Option<String>,
     ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>>;
+
+    fn send_marketplace_completion<'a>(
+        &'a self,
+        provider_id: &'a str,
+        endpoint_url: &'a str,
+        body: &'a Value,
+        is_stream: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>> {
+        self.send_chat_completion(provider_id, endpoint_url, body, is_stream, None)
+    }
 }
 
 pub struct ReqwestUpstream {
     client: reqwest::Client,
+    response_limit: Option<usize>,
 }
 
 impl ReqwestUpstream {
@@ -91,7 +108,7 @@ impl ReqwestUpstream {
             .timeout(Duration::from_secs(90))
             .build()
             .expect("failed to build reqwest client");
-        Self { client }
+        Self { client, response_limit: None }
     }
 }
 
@@ -101,7 +118,75 @@ impl Default for ReqwestUpstream {
     }
 }
 
+fn marketplace_public_ip(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            !ip.is_private()
+                && !ip.is_loopback()
+                && !ip.is_link_local()
+                && !ip.is_documentation()
+                && a != 0
+                && a < 224
+                && !(a == 100 && (64..=127).contains(&b))
+                && !(a == 192 && b == 0 && c == 0)
+                && !(a == 198 && matches!(b, 18 | 19))
+        }
+        IpAddr::V6(ip) => {
+            let [a, b, ..] = ip.segments();
+            (0x2000..0x4000).contains(&a)
+                && !(a == 0x2001 && (b < 0x0200 || b == 0x0db8))
+                && !matches!(a, 0x2002 | 0x3fff)
+        }
+    }
+}
+
+async fn marketplace_http_client(endpoint_url: &str) -> Result<reqwest::Client, String> {
+    let invalid = || "marketplace providers must use a public HTTPS endpoint".to_string();
+    let url = reqwest::Url::parse(endpoint_url).map_err(|_| invalid())?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some()
+        || url.query().is_some() || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    let host = url.host_str().ok_or_else(invalid)?;
+    let port = url.port_or_known_default().ok_or_else(invalid)?;
+    let literal = host.trim_matches(['[', ']']).parse::<IpAddr>();
+    let addresses = match literal {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|_| invalid())?
+            .collect(),
+    };
+    if addresses.is_empty() || addresses.iter().any(|addr| !marketplace_public_ip(addr.ip())) {
+        return Err(invalid());
+    }
+    reqwest::Client::builder()
+        .timeout(MARKETPLACE_UPSTREAM_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        // Pin the addresses we checked so the connection cannot re-resolve the host.
+        .resolve_to_addrs(host, &addresses)
+        .build()
+        .map_err(|err| err.to_string())
+}
+
 impl UpstreamTransport for ReqwestUpstream {
+    fn send_marketplace_completion<'a>(
+        &'a self,
+        provider_id: &'a str,
+        endpoint_url: &'a str,
+        body: &'a Value,
+        is_stream: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>> {
+        Box::pin(async move {
+            let client = marketplace_http_client(endpoint_url).await?;
+            Self { client, response_limit: Some(MARKETPLACE_RESPONSE_LIMIT) }
+                .send_chat_completion(provider_id, endpoint_url, body, is_stream, None).await
+        })
+    }
+
     fn send_chat_completion<'a>(
         &'a self,
         _provider_id: &'a str,
@@ -119,6 +204,42 @@ impl UpstreamTransport for ReqwestUpstream {
 
             let resp = req_builder.send().await.map_err(|e| e.to_string())?;
             let status = resp.status();
+
+            if let Some(limit) = self.response_limit {
+                if !status.is_success() {
+                    // Marketplace errors expose status only, never an arbitrary upstream body.
+                    return Ok(UpstreamHttpResponse {
+                        status, payload: UpstreamPayload::Bytes(Bytes::new()),
+                    });
+                }
+                let chunks = resp.bytes_stream().map(|item| item.map_err(|e| e.to_string()));
+                let bounded = stream::unfold(
+                    (Box::pin(chunks), Some(limit)),
+                    |(mut chunks, remaining)| async move {
+                        let remaining = remaining?;
+                        let chunk = chunks.next().await?;
+                        match chunk {
+                            Ok(bytes) if bytes.len() <= remaining => {
+                                let left = remaining - bytes.len();
+                                Some((Ok(bytes), (chunks, Some(left))))
+                            }
+                            Ok(_) => Some((Err("free upstream response exceeded size limit".into()), (chunks, None))),
+                            Err(err) => Some((Err(err), (chunks, None))),
+                        }
+                    },
+                );
+                let payload = if is_stream {
+                    UpstreamPayload::Stream(Box::pin(bounded))
+                } else {
+                    let mut bounded = Box::pin(bounded);
+                    let mut collected = BytesMut::new();
+                    while let Some(chunk) = bounded.next().await {
+                        collected.extend_from_slice(&chunk?);
+                    }
+                    UpstreamPayload::Bytes(collected.freeze())
+                };
+                return Ok(UpstreamHttpResponse { status, payload });
+            }
 
             if !status.is_success() {
                 let err_bytes = resp.bytes().await.unwrap_or_default();
@@ -387,6 +508,8 @@ fn handle_builtin_sandbox_completion(body: &Value, is_stream: bool) -> UpstreamH
 }
 
 pub struct AppState {
+    pub(crate) marketplace_slots: Arc<Semaphore>,
+    marketplace_trusted_proxies: Vec<IpAddr>,
     brand: BrandConfig,
     solana_cfg: SolanaSettlementConfig,
     solana_verifier: Arc<dyn SolanaRpcVerifier>,
@@ -470,6 +593,13 @@ impl AppState {
             db: Mutex::new(db),
             json_cache: TtlCache::new(Duration::from_secs(DEFAULT_CACHE_TTL_SECS), 128),
             upstream,
+            marketplace_slots: Arc::new(Semaphore::new(10)),
+            marketplace_trusted_proxies: std::env::var("MARKETPLACE_TRUSTED_PROXY_IPS")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|address| address.trim().parse::<IpAddr>().ok())
+                .map(|address| address.to_canonical())
+                .collect(),
         }
     }
 
@@ -584,6 +714,13 @@ impl AppState {
         if provider_id == "seed_sunroute_sandbox" {
             return Ok(handle_builtin_sandbox_completion(body, is_stream));
         }
+        let managed = {
+            let db = self.db.lock().await;
+            crate::marketplace::is_managed(&db, provider_id).map_err(|err| err.to_string())?
+        };
+        if managed {
+            return Err("marketplace providers require the marketplace route".into());
+        }
         let secret = self.resolve_operator_key(provider_id);
         self.upstream
             .send_chat_completion(provider_id, endpoint_url, body, is_stream, secret)
@@ -626,6 +763,23 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .options(action_options_handler),
         )
         .route("/v1/models", get(list_models_handler))
+        .route("/v1/marketplace/models", get(marketplace_models_handler))
+        .route("/v1/marketplace/providers/:id/evidence", get(marketplace::provider_evidence))
+        .route("/v1/marketplace/providers/:id/checks", post(marketplace::run_check))
+        .route("/v1/marketplace/sessions", post(issue_marketplace_session))
+        .route("/v1/marketplace/requests", get(marketplace::request_history))
+        .route("/v1/marketplace/requests/:id", axum::routing::delete(marketplace::delete_request))
+        .route("/v1/marketplace/providers", post(crate::marketplace::register))
+        .route(
+            "/v1/marketplace/providers/:id/models/:slug",
+            put(crate::marketplace::save_listing),
+        )
+        .route(
+            "/v1/marketplace/providers/:id/manage",
+            get(crate::marketplace::managed_listings)
+                .post(crate::marketplace::rotate_key)
+                .delete(crate::marketplace::revoke_key),
+        )
         .route("/v1/providers/leaderboard", get(leaderboard_handler))
         .route("/v1/providers/register", post(register_provider_handler))
         .route("/v1/royalties/leaderboard", get(royalties_leaderboard_handler))
@@ -651,17 +805,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/credits/channel-open", post(open_payment_channel_handler))
         .route("/v1/credits/channel-claim", post(claim_payment_channel_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
+        .route("/v1/marketplace/chat/completions", post(marketplace_chat_handler))
         .with_state(state)
 }
 
-fn now_unix_ts() -> i64 {
+pub(crate) fn now_unix_ts() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
 
-fn extract_bearer_token(headers: &HeaderMap) -> Result<String, GatewayError> {
+pub(crate) fn extract_bearer_token(headers: &HeaderMap) -> Result<String, GatewayError> {
     let raw = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -733,16 +888,20 @@ async fn set_provider_keys_handler(
         let (Some(id), Some(url)) = (req.provider_id, req.endpoint_url) else {
             return Err(GatewayError::InvalidRequest("Provider and destination are required.".into()));
         };
-        let exists: bool = {
+        let (exists, managed) = {
             let db = state.db.lock().await;
-            db.connection().query_row(
+            let exists: bool = db.connection().query_row(
                 "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1 AND endpoint_url = ?2)",
                 params![id, url],
                 |row| row.get(0),
-            )?
+            )?;
+            (exists, marketplace::is_managed(&db, &id)?)
         };
         if !exists || id == "seed_sunroute_sandbox" || !url.starts_with("https://") {
             return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into()));
+        }
+        if managed && req.api_key.as_deref().is_some_and(|key| !key.trim().is_empty()) {
+            return Err(GatewayError::InvalidRequest("Marketplace providers do not use gateway keys".into()));
         }
         state.set_provider_key(&id, req.api_key.as_deref().unwrap_or(""));
         return Ok(Json(build_keys_status_json(&state)));
@@ -1270,6 +1429,135 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     }))
 }
 
+pub(crate) fn marketplace_session_id(
+    db: &Database,
+    key_hash: &str,
+    now: i64,
+) -> Result<Option<String>, rusqlite::Error> {
+    db.connection().query_row(
+        "SELECT api_key_id FROM marketplace_sessions
+         WHERE session_hash = ?1 AND issued_at > ?2 AND issued_at <= ?3",
+        params![key_hash, now - MARKETPLACE_SESSION_SECS, now],
+        |row| row.get(0),
+    ).optional()
+}
+
+async fn issue_marketplace_session(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Result<(StatusCode, Json<Value>), GatewayError> {
+    let source = marketplace_client_ip(peer.ip(), &headers, &state.marketplace_trusted_proxies)?.to_string();
+    let now = now_unix_ts();
+    let bearer = format!("sr_free_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let key_id = format!("key_free_{}", Uuid::new_v4().simple());
+    let db = state.db.lock().await;
+    let tx = db.connection().unchecked_transaction()?;
+    tx.execute(
+        "UPDATE marketplace_sessions SET source_ip = ''
+         WHERE source_ip <> '' AND issued_at <= ?1",
+        params![now - MARKETPLACE_HOUR_SECS],
+    )?;
+    let issued: i64 = tx.query_row(
+        "SELECT count(*) FROM marketplace_sessions WHERE source_ip = ?1 AND issued_at > ?2",
+        params![source, now - MARKETPLACE_HOUR_SECS],
+        |row| row.get(0),
+    )?;
+    if issued >= 10 {
+        return Err(GatewayError::RateLimited("Free session creation limit reached"));
+    }
+    // The internal ledger identity is not a bearer credential for any legacy endpoint.
+    db.insert_api_key(&ApiKeyRow {
+        id: key_id.clone(),
+        key_hash: format!("internal:{key_id}"),
+        owner_wallet: String::new(),
+        balance_micros: 0,
+        created_at: now,
+    })?;
+    tx.execute(
+        "INSERT INTO marketplace_sessions (api_key_id, session_hash, source_ip, issued_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![key_id, hash_api_key(&bearer), source, now],
+    )?;
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(json!({
+        "api_key": bearer, "expires_at": now + MARKETPLACE_SESSION_SECS,
+    }))))
+}
+
+fn marketplace_client_ip(
+    peer: IpAddr,
+    headers: &HeaderMap,
+    trusted_proxies: &[IpAddr],
+) -> Result<IpAddr, GatewayError> {
+    let peer = peer.to_canonical();
+    if !trusted_proxies.contains(&peer) {
+        return Ok(peer);
+    }
+    let mut forwarded = headers.get_all("x-sunroute-client-ip").iter();
+    let address = forwarded.next().and_then(|value| value.to_str().ok())
+        .and_then(|address| address.parse::<IpAddr>().ok());
+    match (address, forwarded.next()) {
+        (Some(address), None) => Ok(address.to_canonical()),
+        _ => Err(GatewayError::InvalidRequest("Trusted ingress did not supply one client IP".into())),
+    }
+}
+
+#[cfg(test)]
+mod marketplace_proxy_tests {
+    use super::*;
+
+    #[test]
+    fn only_configured_ingress_can_supply_client_identity() {
+        let peer = "192.0.2.1".parse().unwrap();
+        let buyer: IpAddr = "192.0.2.2".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-sunroute-client-ip", HeaderValue::from_static("192.0.2.2"));
+        assert_eq!(marketplace_client_ip(peer, &headers, &[]).unwrap(), peer);
+        assert_eq!(marketplace_client_ip(peer, &headers, &[peer]).unwrap(), buyer);
+        headers.append("x-sunroute-client-ip", HeaderValue::from_static("192.0.2.3"));
+        assert!(marketplace_client_ip(peer, &headers, &[peer]).is_err());
+    }
+}
+
+async fn marketplace_models_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, GatewayError> {
+    let db = state.db.lock().await;
+    let mut stmt = db.connection().prepare(
+        "SELECT listing_id, provider_id, model_slug, provider_name, trust_score,
+                supports_zero_retention,
+                (SELECT count(*) FROM marketplace_requests r
+                 WHERE r.listing_id = l.listing_id AND r.requested_at > ?1
+                   AND r.outcome NOT IN ('pending', 'disconnected')),
+                (SELECT count(*) FROM marketplace_requests r
+                 WHERE r.listing_id = l.listing_id AND r.requested_at > ?1 AND r.outcome = 'completed')
+         FROM declared_free_listings l ORDER BY model_slug, provider_id",
+    )?;
+    const WINDOW_SECS: i64 = 7 * 24 * 60 * 60;
+    let mut rows = stmt.query(params![now_unix_ts() - WINDOW_SECS])?;
+    let mut listings = Vec::new();
+    while let Some(row) = rows.next()? {
+        let provider_id: String = row.get(1)?;
+        if state.resolve_operator_key(&provider_id).is_none() {
+            listings.push(json!({
+                "id": row.get::<_, String>(0)?,
+                "owned_by": provider_id,
+                "model_slug": row.get::<_, String>(2)?,
+                "provider_name": row.get::<_, String>(3)?,
+                "trust_score": row.get::<_, i64>(4)?,
+                "supports_zero_retention": row.get::<_, bool>(5)?,
+                "price_basis": "provider_declared_free",
+                "price_micros_per_million": 0,
+                "observed_requests": row.get::<_, i64>(6)?,
+                "observed_completed": row.get::<_, i64>(7)?,
+                "observation_window_secs": WINDOW_SECS,
+            }));
+        }
+    }
+    Ok(Json(json!({"object": "list", "data": listings})))
+}
+
 async fn list_models_handler(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Value>, GatewayError> {
@@ -1294,7 +1582,10 @@ async fn list_models_handler(
                 p.model_creator_wallet
              FROM provider_models pm
              INNER JOIN providers p ON p.id = pm.provider_id
-             WHERE p.canary_breached = 0 AND p.trust_score >= 50
+              WHERE p.canary_breached = 0 AND p.trust_score >= 50
+                AND NOT EXISTS (
+                    SELECT 1 FROM marketplace_provider_owners WHERE provider_id = p.id
+                )
              ORDER BY p.trust_score DESC, pm.model_slug ASC",
         )?;
 
@@ -1534,7 +1825,29 @@ fn build_402_challenge_response(
 async fn chat_completions_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(mut body): Json<Value>,
+    Json(body): Json<Value>,
+) -> Result<Response, GatewayError> {
+    chat_completion(state, headers, body, ChatRoute::Legacy).await
+}
+
+async fn marketplace_chat_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Response, GatewayError> {
+    chat_completion(state, headers, body, ChatRoute::FreeMarketplace).await
+}
+
+enum ChatRoute {
+    Legacy,
+    FreeMarketplace,
+}
+
+async fn chat_completion(
+    state: Arc<AppState>,
+    headers: HeaderMap,
+    mut body: Value,
+    mode: ChatRoute,
 ) -> Result<Response, GatewayError> {
     let raw_key = extract_bearer_token(&headers)?;
     let key_hash = hash_api_key(&raw_key);
@@ -1571,25 +1884,39 @@ async fn chat_completions_handler(
             .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
             .unwrap_or(false);
 
+    if matches!(mode, ChatRoute::FreeMarketplace) {
+        let messages = body_obj.remove("messages").filter(|value| {
+            value.as_array().is_some_and(|messages| {
+                !messages.is_empty() && messages.len() <= 32 && messages.iter().all(|message| {
+                    matches!(message.get("role").and_then(Value::as_str), Some("user" | "assistant" | "system"))
+                        && message.get("content").and_then(Value::as_str)
+                            .is_some_and(|text| !text.trim().is_empty() && text.len() <= 16_000)
+                })
+            })
+        }).ok_or_else(|| GatewayError::InvalidRequest("Free inference requires plain-text chat messages".into()))?;
+        let payload = json!({
+            "messages": messages,
+            "stream": is_stream,
+            "max_tokens": explicit_max_tokens.unwrap_or(1024).min(2048),
+        });
+        return marketplace::complete(state, &key_hash, &model_slug, require_zero_retention, payload, is_stream).await;
+    }
+
     let reservation_id = format!("res_{}", Uuid::new_v4());
     let fee_bps = state.brand.routing_fee_bps;
 
     let route = {
         let db = state.db.lock().await;
-        let key_record: Option<(String, i64)> = db
-            .connection()
-            .query_row(
+        let key_record: Option<(String, i64)> = db.connection().query_row(
                 "SELECT id, balance_micros FROM api_keys WHERE key_hash = ?1",
                 params![key_hash],
                 |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
+            ).optional()?;
 
         let (api_key_id, available_balance) = key_record
             .ok_or_else(|| GatewayError::Unauthorized("invalid API key".to_string()))?;
 
-        let selected_route =
-            select_best_route_from_db(&db, &model_slug, require_zero_retention)?;
+        let selected_route = select_best_route_from_db(&db, &model_slug, require_zero_retention)?;
 
         let hold_micros = if selected_route.price_micros_per_million <= 0 {
             0
@@ -1646,10 +1973,10 @@ async fn chat_completions_handler(
         obj.remove("zero_retention");
     }
 
-    let upstream_resp = match state
+    let upstream_result = state
         .dispatch_upstream(&route.provider_id, &route.endpoint_url, &body, is_stream)
-        .await
-    {
+        .await;
+    let upstream_resp = match upstream_result {
         Ok(resp) => resp,
         Err(err) => {
             let db = state.db.lock().await;

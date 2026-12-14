@@ -54,6 +54,18 @@ npm run dev
 
 ## Gateway HTTP Endpoints (`crates/app-gateway`)
 
+### Free marketplace
+
+Open `/studio#marketplace` to compare eligible listings, try free inference without a wallet, or manage the listings for a public HTTPS endpoint you operate. The gateway issues a 24-hour buyer session. Provider registration returns a separate management key once; save it if you want to edit models or run checks later. Revoking that key disables all of the provider's listings.
+
+The marketplace accepts **provider-declared free** listings that do not use a gateway-held upstream key. Catalog-verified, key-backed listings remain unavailable until pricing evidence covers the applicable charges. The marketplace has no paid fallback. The original operator chat and credit workflow remain separate.
+
+Public discovery and evidence are at `GET /v1/marketplace/models` and `GET /v1/marketplace/providers/:id/evidence`. A buyer can request a session at `POST /v1/marketplace/sessions`, send an exact listing ID in `model` to `POST /v1/marketplace/chat/completions`, and read or delete their own records under `/v1/marketplace/requests`. Records omit prompts, responses and credentials; access ends with the session and expired metadata is pruned during request activity after 30 days. Observation counts are based on retained marketplace records, not a provider-wide availability guarantee.
+
+The gateway allows 10 sessions per source address per hour and 30 requests per session per UTC hour. Free upstream work shares 10 concurrent slots with a 60-second deadline. By default the session limit uses the direct peer, so a reverse proxy shares that limit across its users. For public use behind a trusted ingress, set `MARKETPLACE_TRUSTED_PROXY_IPS` to the ingress peer IPs and configure that ingress to strip any incoming `X-SunRoute-Client-IP`, then overwrite it with one authenticated client address. Restrict access so only the trusted ingress can reach the gateway from those peer addresses. A trusted peer sending a missing or ambiguous client IP cannot issue a session.
+
+A signed provider check describes its observations, not a guarantee of zero retention or an on-chain event. Contact the deployment operator with the audit ID to dispute a result.
+
 **Connect a custom provider locally:** Start the demo gateway with a private
 `SUNROUTE_OPERATOR_TOKEN` in its process environment. In Studio, register the
 provider with its HTTPS API base URL (for OpenAI: `https://api.openai.com/v1`),

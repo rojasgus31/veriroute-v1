@@ -271,6 +271,25 @@ impl Database {
                  is_free_demo INTEGER NOT NULL DEFAULT 0
              );
 
+             CREATE TABLE IF NOT EXISTS marketplace_listings (
+                 model_id TEXT PRIMARY KEY NOT NULL REFERENCES provider_models(id),
+                 price_basis TEXT NOT NULL CHECK (price_basis IN ('verified_free', 'provider_declared_free')),
+                 enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+                 verification_source TEXT,
+                 verified_at INTEGER
+             );
+
+             CREATE VIEW IF NOT EXISTS declared_free_listings AS
+             SELECT pm.id AS listing_id, pm.provider_id, pm.model_slug,
+                    pm.upstream_model_id, p.name AS provider_name,
+                    p.trust_score, pm.supports_zero_retention
+             FROM marketplace_listings ml
+             JOIN provider_models pm ON pm.id = ml.model_id
+             JOIN providers p ON p.id = pm.provider_id
+             WHERE ml.enabled = 1 AND ml.price_basis = 'provider_declared_free'
+               AND pm.price_micros_per_million = 0 AND p.is_seeded = 0
+               AND p.canary_breached = 0 AND p.trust_score >= 50;
+
              CREATE TABLE IF NOT EXISTS api_keys (
                  id TEXT PRIMARY KEY NOT NULL,
                  key_hash TEXT NOT NULL UNIQUE,
@@ -278,6 +297,44 @@ impl Database {
                  balance_micros INTEGER NOT NULL DEFAULT 0,
                  created_at INTEGER NOT NULL
              );
+
+             CREATE TABLE IF NOT EXISTS marketplace_sessions (
+                 api_key_id TEXT PRIMARY KEY NOT NULL REFERENCES api_keys(id),
+                 session_hash TEXT NOT NULL UNIQUE,
+                 source_ip TEXT NOT NULL,
+                 issued_at INTEGER NOT NULL,
+                 request_hour INTEGER NOT NULL DEFAULT 0,
+                 requests INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS idx_marketplace_session_source
+                 ON marketplace_sessions(source_ip, issued_at);
+
+             CREATE TABLE IF NOT EXISTS marketplace_provider_owners (
+                 provider_id TEXT PRIMARY KEY NOT NULL REFERENCES providers(id),
+                 created_by TEXT NOT NULL UNIQUE REFERENCES marketplace_sessions(api_key_id),
+                 management_hash TEXT UNIQUE
+             );
+
+             CREATE TABLE IF NOT EXISTS marketplace_check_limits (
+                 provider_id TEXT PRIMARY KEY NOT NULL REFERENCES marketplace_provider_owners(provider_id),
+                 last_started_at INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS marketplace_requests (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 api_key_id TEXT NOT NULL REFERENCES marketplace_sessions(api_key_id),
+                 listing_id TEXT NOT NULL,
+                 provider_id TEXT NOT NULL,
+                 upstream_model_id TEXT NOT NULL,
+                 requested_at INTEGER NOT NULL,
+                 outcome TEXT NOT NULL DEFAULT 'pending',
+                 latency_ms INTEGER,
+                 charged_micros INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS idx_marketplace_request_owner
+                 ON marketplace_requests(api_key_id, requested_at);
+             CREATE INDEX IF NOT EXISTS idx_marketplace_request_time
+                 ON marketplace_requests(requested_at);
 
              CREATE TABLE IF NOT EXISTS credit_reservations (
                  id TEXT PRIMARY KEY NOT NULL,

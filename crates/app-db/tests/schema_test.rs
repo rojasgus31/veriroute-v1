@@ -3,6 +3,17 @@ use app_db::{
 };
 
 #[test]
+fn existing_models_have_no_implicit_marketplace_approval() {
+    let db = Database::open_in_memory().expect("database opens");
+    let count: i64 = db.connection().query_row(
+        "SELECT count(*) FROM marketplace_listings",
+        [],
+        |row| row.get(0),
+    ).expect("marketplace listing schema exists");
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn initializes_all_seven_tables_and_enforces_replay_and_canary_uniqueness() {
     let db = Database::open_in_memory().expect("in-memory sqlite should open and initialize");
 

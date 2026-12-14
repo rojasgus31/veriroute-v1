@@ -263,6 +263,28 @@ pub async fn execute_provider_audit(
     state: &Arc<AppState>,
     req: RunAuditRequest,
 ) -> Result<AuditRunOutcome, GatewayError> {
+    execute_audit(state, req, AuditRoute::Legacy).await
+}
+
+pub(crate) async fn execute_marketplace_audit(
+    state: &Arc<AppState>,
+    req: RunAuditRequest,
+) -> Result<AuditRunOutcome, GatewayError> {
+    let _permit = state.marketplace_slots.try_acquire()
+        .map_err(|_| GatewayError::RateLimited("Free inference is at capacity; try again shortly"))?;
+    execute_audit(state, req, AuditRoute::Marketplace).await
+}
+
+enum AuditRoute {
+    Legacy,
+    Marketplace,
+}
+
+async fn execute_audit(
+    state: &Arc<AppState>,
+    req: RunAuditRequest,
+    mode: AuditRoute,
+) -> Result<AuditRunOutcome, GatewayError> {
     let provider_id = req.provider_id.trim().to_string();
     let model_slug = req.model_slug.trim().to_string();
     let audit_id = format!("audit_{}", Uuid::new_v4().simple());
@@ -279,6 +301,29 @@ pub async fn execute_provider_audit(
 
     let (provider_name, endpoint_url, upstream_model_id) = {
         let db = state.db_mutex().lock().await;
+        match mode {
+            AuditRoute::Legacy if crate::marketplace::is_managed(&db, &provider_id)? => {
+                return Err(GatewayError::Unauthorized("Use the marketplace provider management view".into()));
+            }
+            AuditRoute::Marketplace => {
+                app_providers::registry::select_declared_free_listing(
+                    &db, &format!("{provider_id}:{model_slug}"), false,
+                )?;
+                if state.resolve_operator_key(&provider_id).is_some() {
+                    return Err(GatewayError::InvalidRequest("Free listings cannot use gateway credentials".into()));
+                }
+                let started = db.connection().execute(
+                    "INSERT INTO marketplace_check_limits (provider_id, last_started_at) VALUES (?1, ?2)
+                     ON CONFLICT(provider_id) DO UPDATE SET last_started_at = excluded.last_started_at
+                     WHERE marketplace_check_limits.last_started_at <= ?3",
+                    params![provider_id, created_at, created_at - 60],
+                )?;
+                if started == 0 {
+                    return Err(GatewayError::RateLimited("Wait a minute before checking this provider again"));
+                }
+            }
+            AuditRoute::Legacy => {}
+        }
         let row: Option<(String, String, String)> = db
             .connection()
             .query_row(
@@ -322,9 +367,13 @@ pub async fn execute_provider_audit(
         &challenge,
     );
     let started = Instant::now();
-    let upstream_res = state
-        .dispatch_upstream(&provider_id, &endpoint_url, &probe_body, false)
-        .await;
+    let upstream_res = match mode {
+        AuditRoute::Legacy => state.dispatch_upstream(&provider_id, &endpoint_url, &probe_body, false).await,
+        AuditRoute::Marketplace => tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            state.upstream_transport().send_marketplace_completion(&provider_id, &endpoint_url, &probe_body, false),
+        ).await.unwrap_or_else(|_| Err("free upstream timed out".into())),
+    };
     let latency_ms = (started.elapsed().as_millis() as i64).max(1);
 
     let fingerprint_passed = match upstream_res {
@@ -334,6 +383,13 @@ pub async fn execute_provider_audit(
             let _ = db
                 .connection()
                 .execute("DELETE FROM canary_runs WHERE id = ?1", params![audit_id]);
+            if matches!(mode, AuditRoute::Marketplace) {
+                return Err(if resp.status == StatusCode::TOO_MANY_REQUESTS {
+                    GatewayError::RateLimited("The upstream provider is rate-limiting this check")
+                } else {
+                    GatewayError::UpstreamFailure(format!("provider returned HTTP {status_code}"))
+                });
+            }
             return Err(GatewayError::InvalidRequest(format!(
                 "{provider_name} returned HTTP {status_code} (missing or invalid operator API key). Click '+ Provider keys' at the top right to paste your key, or test 'SunRoute Devnet Sandbox' right now with zero keys!"
             )));
@@ -470,7 +526,11 @@ pub async fn execute_provider_audit(
         audit_id,
         provider_id,
         model_slug,
-        canary_trap_path,
+        canary_trap_path: if matches!(mode, AuditRoute::Legacy) && state.brand().free_tier_demo_mode {
+            canary_trap_path
+        } else {
+            String::new()
+        },
         fingerprint_passed,
         canary_breached,
         latency_ms,
@@ -508,8 +568,11 @@ pub async fn canary_trap_handler(
             .query_row(
                 "SELECT id, provider_id, model_slug, fingerprint_passed, latency_ms
                  FROM canary_runs
-                 WHERE canary_token = ?1",
-                params![canary_token.trim()],
+                  WHERE canary_token = ?1 AND canary_triggered = 0
+                    AND (created_at > ?2 OR NOT EXISTS (
+                        SELECT 1 FROM marketplace_provider_owners m WHERE m.provider_id = canary_runs.provider_id
+                    ))",
+                 params![canary_token.trim(), now_unix_ts() - 24 * 60 * 60],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
@@ -593,12 +656,13 @@ pub async fn list_audits_handler(
             cr.canary_triggered,
             cr.attestation_signature,
             cr.latency_ms,
-            cr.triggered_ip,
-            cr.triggered_user_agent,
             cr.created_at,
             cr.triggered_at
          FROM canary_runs cr
          INNER JOIN providers p ON p.id = cr.provider_id
+         WHERE NOT EXISTS (
+             SELECT 1 FROM marketplace_provider_owners WHERE provider_id = p.id
+         )
          ORDER BY cr.created_at DESC, cr.rowid DESC
          LIMIT 50",
     )?;
@@ -610,15 +674,14 @@ pub async fn list_audits_handler(
             "provider_id": r.get::<_, String>(1)?,
             "provider_name": r.get::<_, String>(2)?,
             "model_slug": r.get::<_, String>(3)?,
-            "canary_trap_path": format!("/v1/canary/trap/{tok}"),
+            "canary_trap_path": state.brand().free_tier_demo_mode
+                .then(|| format!("/v1/canary/trap/{tok}")),
             "fingerprint_passed": r.get::<_, i64>(5)? != 0,
             "canary_breached": r.get::<_, i64>(6)? != 0,
             "attestation_signature": r.get::<_, Option<String>>(7)?,
             "latency_ms": r.get::<_, i64>(8)?,
-            "triggered_ip": r.get::<_, Option<String>>(9)?,
-            "triggered_user_agent": r.get::<_, Option<String>>(10)?,
-            "created_at": r.get::<_, i64>(11)?,
-            "triggered_at": r.get::<_, Option<i64>>(12)?,
+            "created_at": r.get::<_, i64>(9)?,
+            "triggered_at": r.get::<_, Option<i64>>(10)?,
         }))
     })?;
 

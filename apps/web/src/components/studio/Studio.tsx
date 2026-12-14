@@ -14,10 +14,12 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import { Spinner, TAP } from "./parts";
 import { AccountView, ProvidersView } from "./views";
 import { ChatView } from "./chat/ChatView";
+import { Marketplace } from "./Marketplace";
 import { useStudio, type Provider, type Studio as StudioState } from "./useStudio";
 
-type View = "chat" | "providers" | "account";
+type View = "marketplace" | "chat" | "providers" | "account";
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
+  { id: "marketplace", label: "Free marketplace", icon: NetworkIcon },
   { id: "chat", label: "Chat", icon: MessageSquareIcon },
   { id: "providers", label: "Providers", icon: NetworkIcon },
   { id: "account", label: "Account", icon: WalletIcon },
@@ -161,7 +163,11 @@ export function Studio() {
   );
 
   const live = s.demoMode === false;
-  const status = (
+  const status = view === "marketplace" ? (
+    <div className="border-t border-border px-3 pt-4 text-xs text-muted-foreground">
+      Wallet-free inference
+    </div>
+  ) : (
     <div className="grid gap-3 text-sm">
       <div className="grid gap-2 rounded-lg border p-3">
         <div className="flex items-center justify-between gap-2">
@@ -234,6 +240,7 @@ export function Studio() {
         {view === "chat" && <ChatView s={s} onNeedKey={() => openKey(null)} goto={go} />}
         {view !== "chat" && (
           <div className="pb-[max(2rem,env(safe-area-inset-bottom))]">
+            {view === "marketplace" && <Marketplace />}
             {view === "providers" && <ProvidersView s={s} onKey={openKey} />}
             {view === "account" && <AccountView s={s} operatorToken={operatorToken} setOperatorToken={setOperatorToken} />}
           </div>

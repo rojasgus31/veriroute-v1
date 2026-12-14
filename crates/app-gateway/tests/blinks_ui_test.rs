@@ -186,7 +186,8 @@ async fn serves_flagship_landing_studio_ui_dynamic_og_svg_receipts_and_solana_bl
     )
     .unwrap();
     assert!(svg_body.contains("Helius Edge Inference"));
-    assert!(svg_body.contains("ZERO-RETENTION VERIFIED"));
+    assert!(svg_body.contains("NO CANARY TRIGGER OBSERVED"));
+    assert!(!svg_body.contains("ZERO-RETENTION VERIFIED"));
 
     let demo_key_res = dispatch_request(
         &router,
