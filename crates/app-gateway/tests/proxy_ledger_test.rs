@@ -57,6 +57,14 @@ async fn provider_management_requires_the_separate_management_secret() {
     ).unwrap();
     let id = provider["provider_id"].as_str().unwrap();
     let secret = provider["management_key"].as_str().unwrap();
+    let response = dispatch_request(
+        &router,
+        Request::get("/v1/providers/leaderboard").body(Body::empty()).unwrap(),
+    ).await;
+    let leaderboard: serde_json::Value = serde_json::from_slice(
+        &to_bytes(response.into_body(), 4096).await.unwrap(),
+    ).unwrap();
+    assert_eq!(leaderboard["providers"][0]["marketplace_managed"], true);
     let path = format!("/v1/marketplace/providers/{id}/models/helper");
     let listing = serde_json::json!({"upstream_model_id": "helper-v1", "enabled": true});
     assert_eq!(dispatch_request(&router, request("PUT", &path, buyer, listing.clone())).await.status(), StatusCode::UNAUTHORIZED);

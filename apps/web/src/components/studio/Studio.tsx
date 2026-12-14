@@ -35,9 +35,10 @@ function KeyDialog({
   const [secret, setSecret] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
-  const options = s.providers.filter((p) => p.provider_id !== "seed_sunroute_sandbox");
+  const options = s.providers.filter((p) => p.provider_id !== "seed_sunroute_sandbox" && !p.marketplace_managed);
   const items = options.map((p) => ({ value: p.provider_id, label: p.name }));
-  const chosen = options.find((p) => p.provider_id === pid) ?? (target?.provider_id === pid ? target : null);
+  const chosen = options.find((p) => p.provider_id === pid) ??
+    (target?.provider_id === pid && !target.marketplace_managed ? target : null);
 
   useEffect(() => {
     if (open) {
@@ -69,11 +70,11 @@ function KeyDialog({
       <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Provider API key</DialogTitle>
-          <DialogDescription>Kept in gateway memory only. Sent only to the provider you choose.</DialogDescription>
+          <DialogDescription>For providers registered under Providers → Add. Free marketplace listings don’t use gateway API keys.</DialogDescription>
         </DialogHeader>
         {options.length === 0 && !target ? (
           <div className="grid gap-3 text-sm">
-            <p className="m-0 text-muted-foreground">No providers are registered yet. Add one first, then come back to give it a key.</p>
+            <p className="m-0 text-muted-foreground">No providers that accept a gateway key are registered. Add one here before saving its key.</p>
             <Button className={TAP} onClick={() => { onOpenChange(false); onAddProvider(); }}>Add a provider</Button>
           </div>
         ) : (

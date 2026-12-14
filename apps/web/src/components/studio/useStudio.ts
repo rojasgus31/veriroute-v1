@@ -9,6 +9,7 @@ export interface Provider {
   trust_score: number;
   canary_breached: boolean;
   is_seeded: boolean;
+  marketplace_managed?: boolean;
   ready?: boolean;
   samples?: number;
   unrated?: boolean;

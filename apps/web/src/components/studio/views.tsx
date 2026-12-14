@@ -157,7 +157,7 @@ function Receipt({ s, a }: { s: Studio; a: Studio["audits"][number] }) {
 
 export function ProvidersView({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) {
   const [tab, setTab] = useState("list");
-  const shown = s.providers.filter((p) => p.provider_id !== "seed_sunroute_sandbox" || s.demoMode);
+  const shown = s.providers.filter((p) => !p.marketplace_managed && (p.provider_id !== "seed_sunroute_sandbox" || s.demoMode));
   return (
     <div>
       <PageHeader title="Providers" description="Who can serve requests, and the signed checks that keep them honest." />
