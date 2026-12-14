@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use app_config::ConfigError;
-use rusqlite::{params, Connection, ErrorCode};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -153,6 +153,27 @@ pub struct PointsLedgerRow {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WalletEarningRow {
+    pub wallet: String,
+    pub role: String,
+    pub earned_micros: i64,
+    pub settled_requests: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentChannelRow {
+    pub channel_id: String,
+    pub api_key_id: String,
+    pub payer_wallet: String,
+    pub escrow_cap_micros: i64,
+    pub claimed_micros: i64,
+    pub last_nonce: u64,
+    pub expiry_ts: i64,
+    pub created_at: i64,
+}
+
 pub struct Database {
     conn: Connection,
 }
@@ -251,6 +272,26 @@ impl Database {
                  wallet_or_key_id TEXT NOT NULL,
                  reason TEXT NOT NULL,
                  points INTEGER NOT NULL,
+                 created_at INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS wallet_earnings (
+                 wallet TEXT NOT NULL,
+                 role TEXT NOT NULL,
+                 earned_micros INTEGER NOT NULL DEFAULT 0,
+                 settled_requests INTEGER NOT NULL DEFAULT 0,
+                 updated_at INTEGER NOT NULL,
+                 PRIMARY KEY (wallet, role)
+             );
+
+             CREATE TABLE IF NOT EXISTS payment_channels (
+                 channel_id TEXT PRIMARY KEY NOT NULL,
+                 api_key_id TEXT NOT NULL REFERENCES api_keys(id),
+                 payer_wallet TEXT NOT NULL,
+                 escrow_cap_micros INTEGER NOT NULL,
+                 claimed_micros INTEGER NOT NULL DEFAULT 0,
+                 last_nonce INTEGER NOT NULL DEFAULT 0,
+                 expiry_ts INTEGER NOT NULL,
                  created_at INTEGER NOT NULL
              );",
         )?;
@@ -385,5 +426,121 @@ impl Database {
             ],
         )?;
         Ok(())
+    }
+
+    pub fn insert_payment_channel(&self, row: &PaymentChannelRow) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO payment_channels (
+                channel_id, api_key_id, payer_wallet, escrow_cap_micros,
+                claimed_micros, last_nonce, expiry_ts, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                row.channel_id,
+                row.api_key_id,
+                row.payer_wallet,
+                row.escrow_cap_micros,
+                row.claimed_micros,
+                row.last_nonce as i64,
+                row.expiry_ts,
+                row.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_payment_channel(
+        &self,
+        channel_id: &str,
+    ) -> Result<Option<PaymentChannelRow>, DbError> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT channel_id, api_key_id, payer_wallet, escrow_cap_micros,
+                        claimed_micros, last_nonce, expiry_ts, created_at
+                 FROM payment_channels
+                 WHERE channel_id = ?1",
+                params![channel_id],
+                |r| {
+                    Ok(PaymentChannelRow {
+                        channel_id: r.get(0)?,
+                        api_key_id: r.get(1)?,
+                        payer_wallet: r.get(2)?,
+                        escrow_cap_micros: r.get(3)?,
+                        claimed_micros: r.get(4)?,
+                        last_nonce: r.get::<_, i64>(5)?.max(0) as u64,
+                        expiry_ts: r.get(6)?,
+                        created_at: r.get(7)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn update_payment_channel_claim(
+        &self,
+        channel_id: &str,
+        claimed_micros: i64,
+        last_nonce: u64,
+    ) -> Result<(), DbError> {
+        self.conn.execute(
+            "UPDATE payment_channels
+             SET claimed_micros = ?1, last_nonce = ?2
+             WHERE channel_id = ?3",
+            params![claimed_micros, last_nonce as i64, channel_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_payment_channels_for_key(
+        &self,
+        api_key_id: &str,
+    ) -> Result<Vec<PaymentChannelRow>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT channel_id, api_key_id, payer_wallet, escrow_cap_micros,
+                    claimed_micros, last_nonce, expiry_ts, created_at
+             FROM payment_channels
+             WHERE api_key_id = ?1
+             ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![api_key_id], |r| {
+            Ok(PaymentChannelRow {
+                channel_id: r.get(0)?,
+                api_key_id: r.get(1)?,
+                payer_wallet: r.get(2)?,
+                escrow_cap_micros: r.get(3)?,
+                claimed_micros: r.get(4)?,
+                last_nonce: r.get::<_, i64>(5)?.max(0) as u64,
+                expiry_ts: r.get(6)?,
+                created_at: r.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_wallet_earnings(&self) -> Result<Vec<WalletEarningRow>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT wallet, role, earned_micros, settled_requests, updated_at
+             FROM wallet_earnings
+             ORDER BY earned_micros DESC, wallet ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(WalletEarningRow {
+                wallet: r.get(0)?,
+                role: r.get(1)?,
+                earned_micros: r.get(2)?,
+                settled_requests: r.get(3)?,
+                updated_at: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
     }
 }

@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use app_config::{micros_to_usd, BrandConfig};
-use app_db::Database;
+use app_db::{Database, PaymentChannelRow};
 use app_providers::{
     free_demo_catalog, register_external_provider, select_best_route_from_db, ModelListingInput,
     RegisterProviderInput,
@@ -13,8 +13,9 @@ use app_providers::{
 use app_solana::{
     apply_verified_burn, apply_verified_x402_transfer, build_usdc_topup_wire_tx,
     build_x402_challenge, decode_pubkey_32, derive_associated_token_address,
-    validate_tx_signature_shape, AuthoritySigner, CreditActivationReceipt, JsonRpcSolanaVerifier,
-    LocalKeypairSigner, SolanaError, SolanaRpcVerifier, SolanaSettlementConfig,
+    validate_tx_signature_shape, verify_and_claim_channel_voucher, AuthoritySigner,
+    ChannelAccountState, CreditActivationReceipt, JsonRpcSolanaVerifier, LocalKeypairSigner,
+    SignedChannelVoucher, SolanaError, SolanaRpcVerifier, SolanaSettlementConfig,
     SPL_TOKEN_PROGRAM_ID,
 };
 use axum::{
@@ -30,6 +31,7 @@ use futures_util::{future::poll_fn, stream, Stream, StreamExt};
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use tower_service::Service;
 use uuid::Uuid;
@@ -44,9 +46,12 @@ use crate::{
     cache::{TtlCache, DEFAULT_CACHE_TTL_SECS},
     ledger::{
         apply_routing_fee_micros, compute_token_cost_micros, hash_api_key, reserve_credit,
-        settle_reservation,
+        settle_reservation_for_provider, MODEL_CREATOR_ROYALTY_BPS,
     },
-    verification::{canary_trap_handler, list_audits_handler, run_provider_audit_handler},
+    verification::{
+        canary_trap_handler, list_audits_handler, run_provider_audit_handler,
+        solve_challenge_from_prompt,
+    },
     GatewayError,
 };
 
@@ -221,7 +226,6 @@ pub async fn dispatch_request(router: &Router, req: Request<Body>) -> Response {
 
 fn load_initial_operator_keys() -> HashMap<String, String> {
     let mut map = HashMap::new();
-    // Auto-read local .env file if present so users never have to run `export` manually
     if let Ok(dotenv_content) = std::fs::read_to_string(".env") {
         for raw_line in dotenv_content.lines() {
             let line = raw_line.trim();
@@ -254,6 +258,13 @@ fn load_initial_operator_keys() -> HashMap<String, String> {
     map
 }
 
+fn load_initial_admin_token() -> Option<String> {
+    std::env::var("ADMIN_API_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 fn handle_builtin_sandbox_completion(body: &Value, is_stream: bool) -> UpstreamHttpResponse {
     let is_probe = body
         .get("messages")
@@ -264,26 +275,6 @@ fn handle_builtin_sandbox_completion(body: &Value, is_stream: bool) -> UpstreamH
         .map(|s| s.contains("Zero-data-retention deterministic verification probe"))
         .unwrap_or(false);
 
-    if is_probe {
-        let probe_reply = json!({
-            "id": "cmpl-sandbox-probe",
-            "object": "chat.completion",
-            "choices": [{
-                "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": "{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}"
-                },
-                "finish_reason": "stop"
-            }],
-            "usage": { "prompt_tokens": 24, "completion_tokens": 12, "total_tokens": 36 }
-        });
-        return UpstreamHttpResponse {
-            status: StatusCode::OK,
-            payload: UpstreamPayload::Bytes(Bytes::from(serde_json::to_vec(&probe_reply).unwrap())),
-        };
-    }
-
     let user_prompt = body
         .get("messages")
         .and_then(|m| m.as_array())
@@ -291,6 +282,29 @@ fn handle_builtin_sandbox_completion(body: &Value, is_stream: bool) -> UpstreamH
         .and_then(|msg| msg.get("content"))
         .and_then(|c| c.as_str())
         .unwrap_or("Hello!");
+
+    if is_probe {
+        let computed_content = solve_challenge_from_prompt(user_prompt).unwrap_or_else(|| {
+            "{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}".to_string()
+        });
+        let probe_reply = json!({
+            "id": "cmpl-sandbox-probe",
+            "object": "chat.completion",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": computed_content
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 28, "completion_tokens": 14, "total_tokens": 42 }
+        });
+        return UpstreamHttpResponse {
+            status: StatusCode::OK,
+            payload: UpstreamPayload::Bytes(Bytes::from(serde_json::to_vec(&probe_reply).unwrap())),
+        };
+    }
 
     let reply_text = format!(
         "Verified zero-retention response from SunRoute Devnet Sandbox:\n\nYour prompt (\"{}\") was routed through the highest-trust non-breached node with zero prompt logging. In production or with your Gemini/Groq key connected under 'Add Live AI Keys', this exact OpenAI-compatible request streams live frontier model tokens while settling compute usage in micro-USD on Solana.",
@@ -338,6 +352,7 @@ pub struct AppState {
     solana_verifier: Arc<dyn SolanaRpcVerifier>,
     authority_signer: Arc<dyn AuthoritySigner>,
     operator_keys: RwLock<HashMap<String, String>>,
+    admin_token: RwLock<Option<String>>,
     db: Mutex<Database>,
     json_cache: TtlCache<String, Value>,
     upstream: Arc<dyn UpstreamTransport>,
@@ -411,6 +426,7 @@ impl AppState {
             solana_verifier,
             authority_signer,
             operator_keys: RwLock::new(load_initial_operator_keys()),
+            admin_token: RwLock::new(load_initial_admin_token()),
             db: Mutex::new(db),
             json_cache: TtlCache::new(Duration::from_secs(DEFAULT_CACHE_TTL_SECS), 128),
             upstream,
@@ -431,6 +447,41 @@ impl AppState {
 
     pub fn upstream_transport(&self) -> &dyn UpstreamTransport {
         self.upstream.as_ref()
+    }
+
+    pub fn set_admin_token(&self, token: Option<String>) {
+        let normalized = token.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let mut guard = self.admin_token.write().expect("admin token lock");
+        *guard = normalized;
+    }
+
+    pub fn has_admin_token(&self) -> bool {
+        self.admin_token
+            .read()
+            .expect("admin token lock")
+            .is_some()
+    }
+
+    pub fn verify_admin_headers(&self, headers: &HeaderMap) -> Result<(), GatewayError> {
+        let guard = self.admin_token.read().expect("admin token lock");
+        let Some(ref expected) = *guard else {
+            return Ok(());
+        };
+
+        let supplied = headers
+            .get("x-admin-token")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| extract_bearer_token(headers).ok());
+
+        match supplied {
+            Some(tok) if tok == *expected => Ok(()),
+            _ => Err(GatewayError::Unauthorized(
+                "valid ADMIN_API_TOKEN required via x-admin-token or Bearer header".to_string(),
+            )),
+        }
     }
 
     pub fn resolve_operator_key(&self, provider_id: &str) -> Option<String> {
@@ -517,6 +568,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/models", get(list_models_handler))
         .route("/v1/providers/leaderboard", get(leaderboard_handler))
         .route("/v1/providers/register", post(register_provider_handler))
+        .route("/v1/royalties/leaderboard", get(royalties_leaderboard_handler))
         .route("/v1/audits", get(list_audits_handler))
         .route("/v1/audits/run", post(run_provider_audit_handler))
         .route(
@@ -535,6 +587,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/credits/activate-burn", post(activate_burn_handler))
         .route("/v1/credits/x402-prepare", post(x402_prepare_handler))
         .route("/v1/credits/x402-settle", post(x402_settle_handler))
+        .route("/v1/credits/channels", get(list_payment_channels_handler))
+        .route("/v1/credits/channel-open", post(open_payment_channel_handler))
+        .route("/v1/credits/channel-claim", post(claim_payment_channel_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
         .with_state(state)
 }
@@ -589,6 +644,7 @@ struct ProviderKeysUpdateRequest {
 
 fn build_keys_status_json(state: &AppState) -> Value {
     json!({
+        "admin_token_required": state.has_admin_token(),
         "configured": {
             "gemini": state.resolve_operator_key("seed_gemini_free").is_some(),
             "groq": state.resolve_operator_key("seed_groq_free").is_some(),
@@ -603,6 +659,7 @@ async fn get_provider_keys_status_handler(State(state): State<Arc<AppState>>) ->
 
 async fn set_provider_keys_handler(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<ProviderKeysUpdateRequest>,
 ) -> Result<Json<Value>, GatewayError> {
     if !state.brand.free_tier_demo_mode {
@@ -610,6 +667,8 @@ async fn set_provider_keys_handler(
             "runtime key editor is enabled only in local/devnet demo mode".to_string(),
         ));
     }
+    state.verify_admin_headers(&headers)?;
+
     if let Some(k) = req.gemini_api_key {
         if !k.trim().is_empty() {
             state.set_operator_key("GEMINI_API_KEY", &k);
@@ -650,6 +709,194 @@ async fn reset_demo_providers_handler(
     state.invalidate_cache("v1_models");
     state.invalidate_cache("v1_leaderboard");
     Ok(Json(json!({ "status": "reset_ok" })))
+}
+
+async fn royalties_leaderboard_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, GatewayError> {
+    let rows = {
+        let db = state.db.lock().await;
+        db.list_wallet_earnings()?
+    };
+    let entries: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "wallet": r.wallet,
+                "role": r.role,
+                "earned_micros": r.earned_micros,
+                "earned_usd": micros_to_usd(r.earned_micros),
+                "settled_requests": r.settled_requests,
+                "updated_at": r.updated_at,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "model_creator_royalty_bps": MODEL_CREATOR_ROYALTY_BPS,
+        "routing_fee_bps": state.brand.routing_fee_bps,
+        "earnings": entries,
+    })))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct OpenPaymentChannelRequest {
+    payer_wallet: Option<String>,
+    escrow_cap_micros: Option<i64>,
+    ttl_secs: Option<i64>,
+}
+
+async fn open_payment_channel_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<OpenPaymentChannelRequest>,
+) -> Result<(StatusCode, Json<Value>), GatewayError> {
+    let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
+    let escrow_cap_micros = req
+        .escrow_cap_micros
+        .unwrap_or(5_000_000)
+        .clamp(10_000, 100_000_000);
+    let ttl_secs = req.ttl_secs.unwrap_or(86_400).clamp(60, 604_800);
+    let now = now_unix_ts();
+
+    let payer_wallet = {
+        let db = state.db.lock().await;
+        let current_owner: String = db.connection().query_row(
+            "SELECT owner_wallet FROM api_keys WHERE id = ?1",
+            params![api_key_id],
+            |r| r.get(0),
+        )?;
+
+        if let Some(ref requested_wallet) = req.payer_wallet {
+            let trimmed = requested_wallet.trim();
+            let _ = decode_pubkey_32(trimmed, "payer_wallet")?;
+            if current_owner != trimmed {
+                if state.brand.free_tier_demo_mode {
+                    db.connection().execute(
+                        "UPDATE api_keys SET owner_wallet = ?1 WHERE id = ?2",
+                        params![trimmed, api_key_id],
+                    )?;
+                } else {
+                    return Err(GatewayError::Solana(SolanaError::WalletMismatch {
+                        expected: current_owner,
+                        actual: trimmed.to_string(),
+                    }));
+                }
+            }
+            trimmed.to_string()
+        } else {
+            let _ = decode_pubkey_32(&current_owner, "owner_wallet")?;
+            current_owner
+        }
+    };
+
+    let channel_id = format!("chan_{}", &Uuid::new_v4().simple().to_string()[..16]);
+    let row = PaymentChannelRow {
+        channel_id: channel_id.clone(),
+        api_key_id: api_key_id.clone(),
+        payer_wallet: payer_wallet.clone(),
+        escrow_cap_micros,
+        claimed_micros: 0,
+        last_nonce: 0,
+        expiry_ts: now + ttl_secs,
+        created_at: now,
+    };
+
+    {
+        let db = state.db.lock().await;
+        db.insert_payment_channel(&row)?;
+    }
+
+    let cluster_str = state.brand.solana_cluster.as_str();
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "channel": row,
+            "cluster": cluster_str,
+            "voucher_signing_template": format!(
+                "sunroute:channel:v1|{cluster_str}|{channel_id}|<cumulative_micros>|<nonce>"
+            ),
+        })),
+    ))
+}
+
+async fn claim_payment_channel_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(voucher): Json<SignedChannelVoucher>,
+) -> Result<Json<Value>, GatewayError> {
+    let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
+    let now = now_unix_ts();
+
+    let (delta_micros, updated_state, new_balance_micros) = {
+        let db = state.db.lock().await;
+        let stored = db
+            .get_payment_channel(&voucher.channel_id)?
+            .ok_or_else(|| {
+                GatewayError::InvalidRequest(format!(
+                    "payment channel '{}' not found",
+                    voucher.channel_id
+                ))
+            })?;
+
+        if stored.api_key_id != api_key_id {
+            return Err(GatewayError::Unauthorized(
+                "payment channel belongs to a different API key".to_string(),
+            ));
+        }
+
+        let mut chan_state = ChannelAccountState {
+            channel_id: stored.channel_id,
+            payer_wallet: stored.payer_wallet,
+            escrow_cap_micros: stored.escrow_cap_micros,
+            claimed_micros: stored.claimed_micros,
+            last_nonce: stored.last_nonce,
+            expiry_ts: stored.expiry_ts,
+        };
+
+        let delta = verify_and_claim_channel_voucher(
+            &db,
+            state.brand.solana_cluster,
+            &mut chan_state,
+            &voucher,
+            &api_key_id,
+            now,
+        )?;
+
+        db.update_payment_channel_claim(
+            &chan_state.channel_id,
+            chan_state.claimed_micros,
+            chan_state.last_nonce,
+        )?;
+        let new_bal = db.get_api_key_balance_micros(&api_key_id)?;
+        (delta, chan_state, new_bal)
+    };
+
+    Ok(Json(json!({
+        "channel_id": updated_state.channel_id,
+        "payer_wallet": updated_state.payer_wallet,
+        "delta_credited_micros": delta_micros,
+        "cumulative_claimed_micros": updated_state.claimed_micros,
+        "remaining_cap_micros": updated_state.escrow_cap_micros - updated_state.claimed_micros,
+        "last_nonce": updated_state.last_nonce,
+        "new_balance_micros": new_balance_micros,
+        "balance_usd": micros_to_usd(new_balance_micros),
+    })))
+}
+
+async fn list_payment_channels_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, GatewayError> {
+    let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
+    let channels = {
+        let db = state.db.lock().await;
+        db.list_payment_channels_for_key(&api_key_id)?
+    };
+    Ok(Json(json!({
+        "api_key_id": api_key_id,
+        "channels": channels,
+    })))
 }
 
 async fn get_credit_balance_handler(
@@ -726,12 +973,17 @@ async fn register_provider_handler(
         Vec::new()
     };
 
+    let normalized_creator = req
+        .model_creator_wallet
+        .map(|w| w.trim().to_string())
+        .filter(|w| !w.is_empty());
+
     let input = RegisterProviderInput {
         id: generated_id,
         name: req.name,
         endpoint_url: req.endpoint_url,
         payout_wallet: req.payout_wallet,
-        model_creator_wallet: req.model_creator_wallet,
+        model_creator_wallet: normalized_creator,
         models,
         created_at: now_unix_ts(),
     };
@@ -900,7 +1152,7 @@ async fn x402_settle_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(req): Json<X402SettleRequest>,
-) -> Result<Json<CreditActivationReceipt>, GatewayError> {
+) -> Result<Json<Value>, GatewayError> {
     let api_key_id = resolve_api_key_id_from_headers(&state, &headers).await?;
     let normalized_sig = validate_tx_signature_shape(&req.tx_signature)?;
     let transfer_ev = state
@@ -923,7 +1175,7 @@ async fn x402_settle_handler(
             now_unix_ts(),
         )?
     };
-    Ok(Json(receipt))
+    Ok(Json(serde_json::to_value(receipt).unwrap()))
 }
 
 async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -935,6 +1187,8 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
         "cluster": state.brand.solana_cluster.as_str(),
         "free_tier_demo_mode": state.brand.free_tier_demo_mode,
         "routing_fee_bps": state.brand.routing_fee_bps,
+        "model_creator_royalty_bps": MODEL_CREATOR_ROYALTY_BPS,
+        "authority_pubkey": state.authority_signer.pubkey_base58(),
     }))
 }
 
@@ -958,7 +1212,8 @@ async fn list_models_handler(
                 p.trust_score,
                 pm.supports_zero_retention,
                 pm.is_free_demo,
-                p.is_seeded
+                p.is_seeded,
+                p.model_creator_wallet
              FROM provider_models pm
              INNER JOIN providers p ON p.id = pm.provider_id
              WHERE p.canary_breached = 0 AND p.trust_score >= 50
@@ -968,6 +1223,7 @@ async fn list_models_handler(
         let rows = stmt.query_map([], |r| {
             let pid: String = r.get(1)?;
             let is_seeded = r.get::<_, i64>(8)? != 0;
+            let creator_wallet: Option<String> = r.get(9)?;
             let ready = state.is_provider_ready(&pid, is_seeded);
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
@@ -979,6 +1235,7 @@ async fn list_models_handler(
                 "trust_score": r.get::<_, i64>(5)?,
                 "supports_zero_retention": r.get::<_, i64>(6)? != 0,
                 "is_free_demo": r.get::<_, i64>(7)? != 0,
+                "model_creator_wallet": creator_wallet,
                 "ready": ready,
             }))
         })?;
@@ -1014,7 +1271,9 @@ async fn leaderboard_handler(
                 trust_score,
                 canary_breached,
                 is_seeded,
-                created_at
+                created_at,
+                payout_wallet,
+                model_creator_wallet
              FROM providers
              ORDER BY canary_breached ASC, trust_score DESC, name ASC",
         )?;
@@ -1031,6 +1290,8 @@ async fn leaderboard_handler(
                 "is_seeded": is_seeded,
                 "ready": ready,
                 "created_at": r.get::<_, i64>(5)?,
+                "payout_wallet": r.get::<_, Option<String>>(6)?,
+                "model_creator_wallet": r.get::<_, Option<String>>(7)?,
             }))
         })?;
 
@@ -1051,6 +1312,7 @@ async fn leaderboard_handler(
 struct StreamSettlementGuard {
     state: Arc<AppState>,
     reservation_id: String,
+    provider_id: String,
     price_micros_per_million: i64,
     fee_bps: u16,
     observed_tokens: i64,
@@ -1076,12 +1338,15 @@ impl StreamSettlementGuard {
         self.settled = true;
         let tokens = self.effective_tokens();
         let actual_micros = compute_token_cost_micros(tokens, self.price_micros_per_million);
+        let treasury = self.state.solana_cfg.treasury_wallet.clone();
         let db = self.state.db.lock().await;
-        let _ = settle_reservation(
+        let _ = settle_reservation_for_provider(
             &db,
             &self.reservation_id,
             actual_micros,
             self.fee_bps,
+            Some(&self.provider_id),
+            treasury.as_deref(),
             now_unix_ts(),
         );
     }
@@ -1095,18 +1360,22 @@ impl Drop for StreamSettlementGuard {
         self.settled = true;
         let state = self.state.clone();
         let reservation_id = self.reservation_id.clone();
+        let provider_id = self.provider_id.clone();
         let actual_micros =
             compute_token_cost_micros(self.effective_tokens(), self.price_micros_per_million);
         let fee_bps = self.fee_bps;
 
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
+                let treasury = state.solana_cfg.treasury_wallet.clone();
                 let db = state.db.lock().await;
-                let _ = settle_reservation(
+                let _ = settle_reservation_for_provider(
                     &db,
                     &reservation_id,
                     actual_micros,
                     fee_bps,
+                    Some(&provider_id),
+                    treasury.as_deref(),
                     now_unix_ts(),
                 );
             });
@@ -1306,7 +1575,15 @@ async fn chat_completions_handler(
         Ok(resp) => resp,
         Err(err) => {
             let db = state.db.lock().await;
-            let _ = settle_reservation(&db, &reservation_id, 0, fee_bps, now_unix_ts());
+            let _ = settle_reservation_for_provider(
+                &db,
+                &reservation_id,
+                0,
+                fee_bps,
+                Some(&route.provider_id),
+                state.solana_cfg.treasury_wallet.as_deref(),
+                now_unix_ts(),
+            );
             return Err(GatewayError::UpstreamFailure(format!(
                 "failed reaching provider {}: {err}",
                 route.provider_id
@@ -1317,7 +1594,15 @@ async fn chat_completions_handler(
     if !upstream_resp.status.is_success() {
         let upstream_status = upstream_resp.status;
         let db = state.db.lock().await;
-        let _ = settle_reservation(&db, &reservation_id, 0, fee_bps, now_unix_ts());
+        let _ = settle_reservation_for_provider(
+            &db,
+            &reservation_id,
+            0,
+            fee_bps,
+            Some(&route.provider_id),
+            state.solana_cfg.treasury_wallet.as_deref(),
+            now_unix_ts(),
+        );
         if upstream_status == StatusCode::UNAUTHORIZED || upstream_status == StatusCode::FORBIDDEN {
             return Err(GatewayError::InvalidRequest(format!(
                 "{} needs its free API key connected first. Click 'Add Live AI Keys' at the top right (or pick 'sunroute-demo-free' in the model dropdown to chat immediately with zero keys!).",
@@ -1350,10 +1635,41 @@ async fn chat_completions_handler(
                 compute_token_cost_micros(total_tokens, route.price_micros_per_million);
             let settled = {
                 let db = state.db.lock().await;
-                settle_reservation(&db, &reservation_id, actual_micros, fee_bps, now_unix_ts())?
+                settle_reservation_for_provider(
+                    &db,
+                    &reservation_id,
+                    actual_micros,
+                    fee_bps,
+                    Some(&route.provider_id),
+                    state.solana_cfg.treasury_wallet.as_deref(),
+                    now_unix_ts(),
+                )?
             };
 
+            let body_sha256 = hex::encode(Sha256::digest(&resp_bytes));
+            let receipt_msg = format!(
+                "sunroute:inference:v1|{}|{}|{}|{}|{}|{}",
+                state.brand.solana_cluster.as_str(),
+                reservation_id,
+                route.provider_id,
+                route.trust_score,
+                settled.charged_micros,
+                body_sha256
+            );
+            let receipt_sig = state
+                .authority_signer
+                .sign_base58(receipt_msg.as_bytes())
+                .unwrap_or_default();
+
             let charged_header = HeaderValue::from_str(&settled.charged_micros.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("0"));
+            let provider_cut_header =
+                HeaderValue::from_str(&settled.provider_payout_micros.to_string())
+                    .unwrap_or_else(|_| HeaderValue::from_static("0"));
+            let creator_cut_header =
+                HeaderValue::from_str(&settled.creator_royalty_micros.to_string())
+                    .unwrap_or_else(|_| HeaderValue::from_static("0"));
+            let proto_fee_header = HeaderValue::from_str(&settled.protocol_fee_micros.to_string())
                 .unwrap_or_else(|_| HeaderValue::from_static("0"));
 
             let mut response = Response::new(Body::from(resp_bytes));
@@ -1370,12 +1686,31 @@ async fn chat_completions_handler(
             response
                 .headers_mut()
                 .insert("x-charged-micros", charged_header);
+            response
+                .headers_mut()
+                .insert("x-provider-payout-micros", provider_cut_header);
+            response
+                .headers_mut()
+                .insert("x-creator-royalty-micros", creator_cut_header);
+            response
+                .headers_mut()
+                .insert("x-protocol-fee-micros", proto_fee_header);
+            if let Ok(hv) = HeaderValue::from_str(&body_sha256) {
+                response.headers_mut().insert("x-response-sha256", hv);
+            }
+            if let Ok(hv) = HeaderValue::from_str(state.authority_signer.pubkey_base58()) {
+                response.headers_mut().insert("x-sunroute-authority", hv);
+            }
+            if let Ok(hv) = HeaderValue::from_str(&receipt_sig) {
+                response.headers_mut().insert("x-sunroute-receipt-sig", hv);
+            }
             Ok(response)
         }
         UpstreamPayload::Stream(byte_stream) => {
             let guard = StreamSettlementGuard {
                 state: state.clone(),
                 reservation_id,
+                provider_id: route.provider_id.clone(),
                 price_micros_per_million: route.price_micros_per_million,
                 fee_bps,
                 observed_tokens: 0,
@@ -1433,6 +1768,9 @@ async fn chat_completions_handler(
             response
                 .headers_mut()
                 .insert("x-reservation-id", reservation_header);
+            if let Ok(hv) = HeaderValue::from_str(state.authority_signer.pubkey_base58()) {
+                response.headers_mut().insert("x-sunroute-authority", hv);
+            }
 
             Ok(response)
         }

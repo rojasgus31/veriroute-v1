@@ -21,3 +21,9 @@ services:
         value: sunroute.xyz
       - key: DATABASE_PATH
         value: /tmp/sunroute.db
+      - key: ADMIN_API_TOKEN
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

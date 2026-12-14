@@ -18,6 +18,8 @@ interface ProviderEntry {
   canary_breached: boolean;
   is_seeded: boolean;
   ready?: boolean;
+  payout_wallet?: string | null;
+  model_creator_wallet?: string | null;
 }
 
 interface ModelEntry {
@@ -42,6 +44,14 @@ interface AuditEntry {
   latency_ms: number;
 }
 
+interface RoyaltyEntry {
+  wallet_address: string;
+  role: string;
+  earned_micros: number;
+  earned_usd: number;
+  settled_requests: number;
+}
+
 interface Disclosures {
   credit_terms: string;
   verification_terms: string;
@@ -64,8 +74,8 @@ declare global {
 
 const VIEW_TITLES: Record<ViewKey, string> = {
   chat: "Verified Zero-Retention Chat",
-  truth: "Shadow API Truth Board & Routing Telemetry",
-  gpu: "Onboard External GPU Provider",
+  truth: "Shadow API Truth Board & Creator Royalties",
+  gpu: "Onboard External GPU Provider & Model Author",
   credits: "USDC Vault & Developer MCP",
 };
 
@@ -79,6 +89,7 @@ export function TruthBoardClient() {
   const [providers, setProviders] = useState<ProviderEntry[]>([]);
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [audits, setAudits] = useState<AuditEntry[]>([]);
+  const [royalties, setRoyalties] = useState<RoyaltyEntry[]>([]);
   const [disclosures, setDisclosures] = useState<Disclosures | null>(null);
 
   const [selectedModel, setSelectedModel] = useState<string>("sunroute-demo-free");
@@ -88,7 +99,7 @@ export function TruthBoardClient() {
   const [messages, setMessages] = useState<ChatItem[]>([
     {
       role: "assistant",
-      text: "Pick any Ready model above and send a prompt. Select sunroute-demo-paid to watch real-time micro-USD settlement and $SUNR points accrue, or click + Live AI Keys on the left rail to paste a free Google AI Studio key for live Gemini 2.5 Flash responses.",
+      text: "Pick any Ready model above and send a prompt. Select sunroute-demo-paid to watch real-time 3-way micro-USD settlement (GPU host + 5% open-weight model creator royalty + 3% $SUNR burn treasury) and Ed25519 receipts accrue, or click + Live AI Keys on the left rail to paste a free Google AI Studio key.",
     },
   ]);
   const [sending, setSending] = useState<boolean>(false);
@@ -97,14 +108,16 @@ export function TruthBoardClient() {
   const [geminiKey, setGeminiKey] = useState<string>("");
   const [groqKey, setGroqKey] = useState<string>("");
   const [openrouterKey, setOpenrouterKey] = useState<string>("");
+  const [adminToken, setAdminToken] = useState<string>("");
 
   const [regName, setRegName] = useState<string>("");
   const [regEndpoint, setRegEndpoint] = useState<string>("");
   const [regWallet, setRegWallet] = useState<string>(
     "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
   );
-  const [regSlug, setRegSlug] = useState<string>("llama-3.3-70b");
-  const [regUpstream, setRegUpstream] = useState<string>("meta-llama/Llama-3.3-70B");
+  const [regCreatorWallet, setRegCreatorWallet] = useState<string>("");
+  const [regSlug, setRegSlug] = useState<string>("sunroute-solana-alpha-9b");
+  const [regUpstream, setRegUpstream] = useState<string>("sunroute/solana-alpha-9b");
   const [regPrice, setRegPrice] = useState<number>(120000);
 
   const [banner, setBanner] = useState<{
@@ -116,7 +129,7 @@ export function TruthBoardClient() {
   const [toppingUp, setToppingUp] = useState<boolean>(false);
   const [manualTxSig, setManualTxSig] = useState<string>("");
   const [consoleOutput, setConsoleOutput] = useState<string>(
-    "// x-provider-id, x-trust-score, x-reservation-id, and x-charged-micros appear here."
+    "// x-provider-id, x-trust-score, x-charged-micros, x-creator-royalty-micros, and x-sunroute-receipt-sig appear here."
   );
 
   function switchView(next: ViewKey) {
@@ -165,14 +178,16 @@ export function TruthBoardClient() {
 
   const refreshBoard = useCallback(async () => {
     try {
-      const [mRes, lbRes, aRes] = await Promise.all([
+      const [mRes, lbRes, aRes, rRes] = await Promise.all([
         fetch("/v1/models"),
         fetch("/v1/providers/leaderboard"),
         fetch("/v1/audits"),
+        fetch("/v1/royalties/leaderboard").catch(() => null),
       ]);
       const mJson = await mRes.json();
       const lbJson = await lbRes.json();
       const aJson = await aRes.json();
+      const rJson = rRes && rRes.ok ? await rRes.json() : { earnings: [] };
 
       const nextModels: ModelEntry[] = (mJson.data || [])
         .slice()
@@ -184,6 +199,7 @@ export function TruthBoardClient() {
       setProviders(lbJson.providers || []);
       setDisclosures(lbJson.disclosures || null);
       setAudits(aJson.audits || []);
+      setRoyalties(rJson.earnings || []);
     } catch (err) {
       setConsoleOutput(`Gateway connection error: ${String(err)}`);
     }
@@ -289,9 +305,13 @@ export function TruthBoardClient() {
   }
 
   async function saveLiveKeys() {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (adminToken.trim()) {
+      headers["x-admin-token"] = adminToken.trim();
+    }
     const res = await fetch("/v1/admin/provider-keys", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         gemini_api_key: geminiKey.trim() || null,
         groq_api_key: groqKey.trim() || null,
@@ -299,6 +319,13 @@ export function TruthBoardClient() {
       }),
     });
     const data = await res.json();
+    if (!res.ok) {
+      setBanner({
+        kind: "err",
+        text: data.error?.message || "Operator key update requires a valid x-admin-token.",
+      });
+      return;
+    }
     setKeyModalOpen(false);
     await refreshBoard();
     if (data.configured?.gemini) {
@@ -331,7 +358,7 @@ export function TruthBoardClient() {
     await refreshBoard();
     setBanner({
       kind: "ok",
-      text: `${providerName} verified in ${data.latency_ms} ms — Ed25519 receipt signed.`,
+      text: `${providerName} passed rotating dynamic probe in ${data.latency_ms} ms — Ed25519 receipt signed.`,
     });
     return data;
   }
@@ -385,7 +412,25 @@ export function TruthBoardClient() {
       const routedProvider = res.headers.get("x-provider-id") || "none";
       const trustScore = res.headers.get("x-trust-score") || "-";
       const chargedMicros = Number(res.headers.get("x-charged-micros") || "0");
-      setConsoleOutput(JSON.stringify({ status: res.status, routedProvider, trustScore, chargedMicros, body }, null, 2));
+      const creatorRoyaltyMicros = Number(res.headers.get("x-creator-royalty-micros") || "0");
+      const receiptSig = res.headers.get("x-sunroute-receipt-sig") || "";
+      const responseSha256 = res.headers.get("x-response-sha256") || "";
+      setConsoleOutput(
+        JSON.stringify(
+          {
+            status: res.status,
+            routedProvider,
+            trustScore,
+            chargedMicros,
+            creatorRoyaltyMicros,
+            receiptSig: receiptSig ? `${receiptSig.slice(0, 20)}...` : null,
+            responseSha256: responseSha256 ? `${responseSha256.slice(0, 16)}...` : null,
+            body,
+          },
+          null,
+          2
+        )
+      );
 
       if (!res.ok) {
         setMessages((prev) => [...prev, { role: "assistant", text: `⚠ ${body.error?.message || "Request failed"}` }]);
@@ -394,15 +439,20 @@ export function TruthBoardClient() {
       }
       const answer = body.choices?.[0]?.message?.content || "(Empty response)";
       const costStr = chargedMicros === 0 ? "$0.0000 Free" : `$${(chargedMicros / 1_000_000).toFixed(4)} USDC`;
+      const royaltyBadge =
+        creatorRoyaltyMicros > 0
+          ? `  ·  Creator +$${(creatorRoyaltyMicros / 1_000_000).toFixed(6)}`
+          : "";
+      const sigBadge = receiptSig ? `  ·  Ed25519 ${receiptSig.slice(0, 10)}…` : "";
       setMessages((prev) => [
         ...prev,
         {
           role: "assistant",
           text: answer,
-          receipt: `✓ ${routedProvider}  ·  Trust ${trustScore}/100  ·  Zero-Retention  ·  ${costStr}`,
+          receipt: `✓ ${routedProvider}  ·  Trust ${trustScore}/100  ·  Zero-Retention  ·  ${costStr}${royaltyBadge}${sigBadge}`,
         },
       ]);
-      await ensureSessionKey(false);
+      await Promise.all([ensureSessionKey(false), refreshBoard()]);
     } finally {
       setSending(false);
     }
@@ -417,6 +467,7 @@ export function TruthBoardClient() {
         name: regName,
         endpoint_url: regEndpoint,
         payout_wallet: regWallet,
+        model_creator_wallet: regCreatorWallet.trim() || null,
         model_slug: regSlug,
         upstream_model_id: regUpstream,
         price_micros_per_million: Number(regPrice),
@@ -428,7 +479,10 @@ export function TruthBoardClient() {
       setBanner({ kind: "err", text: `SSRF / Validation Blocked: ${data.error?.message || "Invalid endpoint"}` });
       return;
     }
-    setBanner({ kind: "ok", text: `${regName} registered at 85/100 probationary trust.` });
+    setBanner({
+      kind: "ok",
+      text: `${regName} registered at 85/100 probationary trust${regCreatorWallet.trim() ? " with 5% open-weight creator royalty active" : ""}.`,
+    });
     setRegName("");
     setRegEndpoint("");
     await refreshBoard();
@@ -719,6 +773,7 @@ export function TruthBoardClient() {
                       <div style={{ fontWeight: 500 }}>{p.name}</div>
                       <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--muted)" }}>
                         {p.provider_id} · Trust {p.trust_score}/100
+                        {p.model_creator_wallet ? ` · 5% Royalty → ${p.model_creator_wallet.slice(0, 4)}…${p.model_creator_wallet.slice(-4)}` : ""}
                       </div>
                     </div>
                     {p.canary_breached ? (
@@ -733,6 +788,32 @@ export function TruthBoardClient() {
                   </li>
                 ))}
               </ul>
+
+              <h3 style={{ margin: "28px 0 8px", fontSize: 16, fontWeight: 500 }}>Open-Weight Model Creator Royalties &amp; Compute Split</h3>
+              <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--muted)" }}>
+                Every settled paid request splits micro-USD atomically across the GPU host (95% of upstream compute), the open-weight model creator wallet (5% royalty), and the protocol $SUNR burn treasury (3% fee).
+              </p>
+              {royalties.length === 0 ? (
+                <div style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 12, padding: "14px 16px", fontSize: 13, color: "var(--muted)" }}>
+                  Send a paid prompt on <code>sunroute-demo-paid</code> in Verified Chat to populate live 3-way settlement balances.
+                </div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
+                  {royalties.map((r) => (
+                    <div key={`${r.role}:${r.wallet_address}`} style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 12, padding: "12px 14px" }}>
+                      <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--emerald)", textTransform: "uppercase", marginBottom: 4 }}>
+                        {r.role.replace("_", " ")}
+                      </div>
+                      <div style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}>
+                        ${r.earned_usd.toFixed(6)} USDC
+                      </div>
+                      <div style={{ fontFamily: "var(--mono)", fontSize: 11.5, color: "var(--muted)", marginTop: 4 }}>
+                        {r.wallet_address.slice(0, 6)}…{r.wallet_address.slice(-4)} · {r.settled_requests} reqs
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <h3 style={{ margin: "28px 0 12px", fontSize: 16, fontWeight: 500 }}>Signed Solana Audit Receipts</h3>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16 }}>
@@ -768,13 +849,14 @@ export function TruthBoardClient() {
               style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 16, padding: 24, maxWidth: 720, display: "grid", gap: 14 }}
             >
               <h2 style={{ margin: 0, fontSize: 20, fontWeight: 500 }}>Onboard External GPU Provider</h2>
-              <input required value={regName} onChange={(e) => setRegName(e.target.value)} placeholder="Provider Display Name" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
+              <input required value={regName} onChange={(e) => setRegName(e.target.value)} placeholder="Provider Display Name (e.g., Helius DePIN vLLM Node)" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
               <input required value={regEndpoint} onChange={(e) => setRegEndpoint(e.target.value)} placeholder="Enter public HTTPS /v1 endpoint" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
-              <input required value={regWallet} onChange={(e) => setRegWallet(e.target.value)} placeholder="Solana Payout Wallet" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
+              <input required value={regWallet} onChange={(e) => setRegWallet(e.target.value)} placeholder="GPU Host Solana Payout Wallet (95% of upstream compute)" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
+              <input value={regCreatorWallet} onChange={(e) => setRegCreatorWallet(e.target.value)} placeholder="Optional Open-Weight Model Creator Wallet (5% automatic royalty split)" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
-                <input required value={regSlug} onChange={(e) => setRegSlug(e.target.value)} style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
-                <input required value={regUpstream} onChange={(e) => setRegUpstream(e.target.value)} style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
-                <input type="number" min={0} required value={regPrice} onChange={(e) => setRegPrice(Number(e.target.value))} style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
+                <input required value={regSlug} onChange={(e) => setRegSlug(e.target.value)} placeholder="Public Model Slug" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
+                <input required value={regUpstream} onChange={(e) => setRegUpstream(e.target.value)} placeholder="Upstream HF/vLLM ID" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
+                <input type="number" min={0} required value={regPrice} onChange={(e) => setRegPrice(Number(e.target.value))} placeholder="Micro-USD / 1M tok" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
               </div>
               <button type="submit" style={{ justifySelf: "end", padding: "10px 20px", borderRadius: 999, border: "none", background: "var(--emerald)", color: "#06150f", fontWeight: 600, cursor: "pointer" }}>
                 Register GPU Node
@@ -863,6 +945,7 @@ export function TruthBoardClient() {
             <input type="password" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} placeholder="Google Gemini Key (AIzaSy...)" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
             <input type="password" value={groqKey} onChange={(e) => setGroqKey(e.target.value)} placeholder="Groq Key (gsk_...)" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
             <input type="password" value={openrouterKey} onChange={(e) => setOpenrouterKey(e.target.value)} placeholder="OpenRouter Key (sk-or-...)" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
+            <input type="password" value={adminToken} onChange={(e) => setAdminToken(e.target.value)} placeholder="Optional Admin Token (x-admin-token, if locked)" style={{ padding: 11, borderRadius: 10, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
               <button onClick={() => setKeyModalOpen(false)} style={{ padding: "8px 14px", borderRadius: 999, border: "1px solid var(--border)", background: "var(--panel-2)", color: "var(--text)", cursor: "pointer" }}>
                 Cancel

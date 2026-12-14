@@ -5,12 +5,19 @@ use sha2::{Digest, Sha256};
 
 use crate::GatewayError;
 
+/// Default open-source model creator royalty share: 5% (500 bps) of upstream compute spend
+/// when a provider route has an attributed `model_creator_wallet`.
+pub const MODEL_CREATOR_ROYALTY_BPS: u16 = 500;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettlementOutcome {
     pub reservation_id: String,
     pub charged_micros: i64,
     pub refunded_micros: i64,
     pub points_awarded: i64,
+    pub provider_payout_micros: i64,
+    pub creator_royalty_micros: i64,
+    pub protocol_fee_micros: i64,
 }
 
 struct ImmediateTx<'a> {
@@ -134,11 +141,54 @@ pub fn reserve_credit(
     Ok(row)
 }
 
+fn credit_wallet_in_tx(
+    conn: &rusqlite::Connection,
+    wallet: &str,
+    role: &str,
+    delta_micros: i64,
+    now_ts: i64,
+) -> Result<(), rusqlite::Error> {
+    let trimmed = wallet.trim();
+    if trimmed.is_empty() || delta_micros <= 0 {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO wallet_earnings (wallet, role, earned_micros, settled_requests, updated_at)
+         VALUES (?1, ?2, ?3, 1, ?4)
+         ON CONFLICT(wallet, role) DO UPDATE SET
+             earned_micros = wallet_earnings.earned_micros + excluded.earned_micros,
+             settled_requests = wallet_earnings.settled_requests + 1,
+             updated_at = excluded.updated_at",
+        params![trimmed, role, delta_micros, now_ts],
+    )?;
+    Ok(())
+}
+
 pub fn settle_reservation(
     db: &Database,
     reservation_id: &str,
     actual_upstream_micros: i64,
     fee_bps: u16,
+    now_ts: i64,
+) -> Result<SettlementOutcome, GatewayError> {
+    settle_reservation_for_provider(
+        db,
+        reservation_id,
+        actual_upstream_micros,
+        fee_bps,
+        None,
+        None,
+        now_ts,
+    )
+}
+
+pub fn settle_reservation_for_provider(
+    db: &Database,
+    reservation_id: &str,
+    actual_upstream_micros: i64,
+    fee_bps: u16,
+    provider_id: Option<&str>,
+    treasury_wallet: Option<&str>,
     now_ts: i64,
 ) -> Result<SettlementOutcome, GatewayError> {
     if actual_upstream_micros < 0 {
@@ -167,20 +217,74 @@ pub fn settle_reservation(
         return Err(GatewayError::AlreadySettled(reservation_id.to_string()));
     }
 
-    let (charged_micros, refunded_micros, final_status, points_awarded) =
-        if actual_upstream_micros == 0 {
-            (0, reserved_micros, ReservationStatus::Refunded, 0)
+    let (
+        charged_micros,
+        refunded_micros,
+        final_status,
+        points_awarded,
+        provider_payout_micros,
+        creator_royalty_micros,
+        protocol_fee_micros,
+    ) = if actual_upstream_micros == 0 {
+        (0, reserved_micros, ReservationStatus::Refunded, 0, 0, 0, 0)
+    } else {
+        let gross = apply_routing_fee_micros(actual_upstream_micros, fee_bps);
+        let charged = gross.min(reserved_micros);
+        let refunded = reserved_micros - charged;
+        let points = if charged > 0 {
+            (charged / 10_000).max(1)
         } else {
-            let gross = apply_routing_fee_micros(actual_upstream_micros, fee_bps);
-            let charged = gross.min(reserved_micros);
-            let refunded = reserved_micros - charged;
-            let points = if charged > 0 {
-                (charged / 10_000).max(1)
-            } else {
-                0
-            };
-            (charged, refunded, ReservationStatus::Settled, points)
+            0
         };
+
+        let effective_upstream = actual_upstream_micros.min(charged);
+        let proto_fee = (charged - effective_upstream).max(0);
+
+        let (payout_wallet, creator_wallet): (Option<String>, Option<String>) =
+            if let Some(pid) = provider_id {
+                conn.query_row(
+                    "SELECT payout_wallet, model_creator_wallet FROM providers WHERE id = ?1",
+                    params![pid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .unwrap_or((None, None))
+            } else {
+                (None, None)
+            };
+
+        let has_creator = creator_wallet
+            .as_deref()
+            .map(|w| !w.trim().is_empty())
+            .unwrap_or(false);
+
+        let creator_cut = if has_creator && effective_upstream > 0 {
+            (((effective_upstream as i128) * (MODEL_CREATOR_ROYALTY_BPS as i128)) / 10_000) as i64
+        } else {
+            0
+        };
+        let provider_cut = effective_upstream - creator_cut;
+
+        if let Some(ref pw) = payout_wallet {
+            credit_wallet_in_tx(conn, pw, "gpu_provider", provider_cut, now_ts)?;
+        }
+        if let Some(ref cw) = creator_wallet {
+            credit_wallet_in_tx(conn, cw, "model_creator", creator_cut, now_ts)?;
+        }
+        if let Some(tw) = treasury_wallet {
+            credit_wallet_in_tx(conn, tw, "protocol_treasury", proto_fee, now_ts)?;
+        }
+
+        (
+            charged,
+            refunded,
+            ReservationStatus::Settled,
+            points,
+            provider_cut,
+            creator_cut,
+            proto_fee,
+        )
+    };
 
     if refunded_micros > 0 {
         conn.execute(
@@ -232,5 +336,8 @@ pub fn settle_reservation(
         charged_micros,
         refunded_micros,
         points_awarded,
+        provider_payout_micros,
+        creator_royalty_micros,
+        protocol_fee_micros,
     })
 }

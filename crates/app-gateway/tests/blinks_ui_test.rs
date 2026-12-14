@@ -15,14 +15,25 @@ use axum::{
 async fn serves_flagship_landing_studio_ui_dynamic_og_svg_receipts_and_solana_blinks_actions() {
     let mock_upstream = Router::new().route(
         "/v1/chat/completions",
-        post(|| async move {
+        post(|Json(payload): Json<serde_json::Value>| async move {
+            let joined_prompts = payload["messages"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m["content"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            let content = app_gateway::verification::solve_challenge_from_prompt(&joined_prompts)
+                .unwrap_or_else(|| "{\"arch\":\"transformer\"}".to_string());
             Json(serde_json::json!({
                 "id": "cmpl-ui-1",
                 "choices": [{
                     "index": 0,
                     "message": {
                         "role": "assistant",
-                        "content": "{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}"
+                        "content": content
                     }
                 }],
                 "usage": { "total_tokens": 32 }

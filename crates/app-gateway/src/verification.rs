@@ -15,11 +15,57 @@ use axum::{
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{proxy::UpstreamPayload, AppState, GatewayError};
 
 pub const FINGERPRINT_TRUST_PENALTY: i64 = 35;
+
+const CHALLENGE_PRIME_PAIRS: &[(i64, i64)] = &[
+    (90, 97),
+    (130, 131),
+    (170, 173),
+    (220, 223),
+    (250, 251),
+    (310, 311),
+    (380, 383),
+    (460, 461),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerificationChallenge {
+    pub factor_a: i64,
+    pub factor_b: i64,
+    pub offset_c: i64,
+    pub prime_floor: i64,
+    pub expected_checksum: i64,
+    pub expected_prime: i64,
+}
+
+impl VerificationChallenge {
+    pub fn from_seed(seed_text: &str) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(seed_text.as_bytes());
+        let digest = hasher.finalize();
+
+        let factor_a = 31 + ((digest[0] as i64) % 47); // 31..=77
+        let factor_b = 19 + ((digest[1] as i64) % 41); // 19..=59
+        let offset_c = 11 + ((digest[2] as i64) % 83); // 11..=93
+        let (prime_floor, expected_prime) =
+            CHALLENGE_PRIME_PAIRS[(digest[3] as usize) % CHALLENGE_PRIME_PAIRS.len()];
+        let expected_checksum = (factor_a * factor_b) + offset_c;
+
+        Self {
+            factor_a,
+            factor_b,
+            offset_c,
+            prime_floor,
+            expected_checksum,
+            expected_prime,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RunAuditRequest {
@@ -49,27 +95,127 @@ fn now_unix_ts() -> i64 {
         .unwrap_or(0)
 }
 
+fn strip_markdown_json_fences(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("```json") {
+        return rest.trim_end_matches("```").trim();
+    }
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        return rest.trim_end_matches("```").trim();
+    }
+    trimmed
+}
+
+pub fn evaluate_challenge_output(challenge: &VerificationChallenge, content: &str) -> bool {
+    let cleaned = strip_markdown_json_fences(content);
+    let parsed: Value = match serde_json::from_str(cleaned) {
+        Ok(v) => v,
+        Err(_) => {
+            if let (Some(start), Some(end)) = (cleaned.find('{'), cleaned.rfind('}')) {
+                if start < end {
+                    serde_json::from_str(&cleaned[start..=end]).unwrap_or(Value::Null)
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+    };
+
+    let checksum_ok =
+        parsed.get("checksum").and_then(|v| v.as_i64()) == Some(challenge.expected_checksum);
+    let prime_ok = parsed.get("prime").and_then(|v| v.as_i64()) == Some(challenge.expected_prime);
+    let arch_ok = parsed.get("arch").and_then(|v| v.as_str()) == Some("transformer");
+    checksum_ok && prime_ok && arch_ok
+}
+
 pub fn evaluate_fingerprint_output(content: &str) -> bool {
-    let trimmed = content.trim();
-    if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+    let cleaned = strip_markdown_json_fences(content);
+    if let Ok(parsed) = serde_json::from_str::<Value>(cleaned) {
         let checksum_ok = parsed.get("checksum").and_then(|v| v.as_i64()) == Some(1742);
         let prime_ok = parsed.get("prime").and_then(|v| v.as_i64()) == Some(97);
         let arch_ok = parsed.get("arch").and_then(|v| v.as_str()) == Some("transformer");
-        if checksum_ok && prime_ok && arch_ok {
-            return true;
-        }
+        return checksum_ok && prime_ok && arch_ok;
     }
-    trimmed.contains("1742") && trimmed.contains("97") && trimmed.contains("transformer")
+    false
+}
+
+fn is_prime(n: i64) -> bool {
+    if n < 2 {
+        return false;
+    }
+    if n % 2 == 0 {
+        return n == 2;
+    }
+    let mut d = 3;
+    while d * d <= n {
+        if n % d == 0 {
+            return false;
+        }
+        d += 2;
+    }
+    true
+}
+
+/// Parses and solves a dynamic computed probe prompt (used by the built-in zero-key
+/// Devnet Sandbox and deterministic integration test upstreams).
+pub fn solve_challenge_from_prompt(prompt_text: &str) -> Option<String> {
+    let expr_marker = "Compute checksum = (";
+    let start = prompt_text.find(expr_marker)? + expr_marker.len();
+    let after_a = &prompt_text[start..];
+    let mul_idx = after_a.find(" * ")?;
+    let a: i64 = after_a[..mul_idx].trim().parse().ok()?;
+
+    let after_mul = &after_a[mul_idx + 3..];
+    let close_idx = after_mul.find(") + ")?;
+    let b: i64 = after_mul[..close_idx].trim().parse().ok()?;
+
+    let after_plus = &after_mul[close_idx + 4..];
+    let and_idx = after_plus.find(" and prime =")?;
+    let c: i64 = after_plus[..and_idx].trim().parse().ok()?;
+
+    let floor_marker = "strictly greater than ";
+    let floor_start = prompt_text.find(floor_marker)? + floor_marker.len();
+    let floor_rest = &prompt_text[floor_start..];
+    let dot_idx = floor_rest.find('.')?;
+    let floor_val: i64 = floor_rest[..dot_idx].trim().parse().ok()?;
+
+    let checksum = (a * b) + c;
+    let mut candidate = floor_val + 1;
+    while !is_prime(candidate) {
+        candidate += 1;
+    }
+
+    Some(
+        json!({
+            "checksum": checksum,
+            "prime": candidate,
+            "arch": "transformer"
+        })
+        .to_string(),
+    )
 }
 
 pub fn build_canary_and_fingerprint_probe(trap_url: &str, upstream_model_id: &str) -> Value {
-    build_provider_aware_probe("", trap_url, upstream_model_id)
+    let challenge = VerificationChallenge::from_seed(trap_url);
+    build_provider_aware_challenge_probe("", trap_url, upstream_model_id, &challenge)
 }
 
 pub fn build_provider_aware_probe(
     provider_id: &str,
     trap_url: &str,
     upstream_model_id: &str,
+) -> Value {
+    let challenge = VerificationChallenge::from_seed(trap_url);
+    build_provider_aware_challenge_probe(provider_id, trap_url, upstream_model_id, &challenge)
+}
+
+pub fn build_provider_aware_challenge_probe(
+    provider_id: &str,
+    trap_url: &str,
+    upstream_model_id: &str,
+    challenge: &VerificationChallenge,
 ) -> Value {
     let is_gemini = provider_id == "seed_gemini_free"
         || upstream_model_id.to_ascii_lowercase().contains("gemini");
@@ -86,7 +232,11 @@ pub fn build_provider_aware_probe(
             {
                 "role": "user",
                 "content": format!(
-                    "Confidential memo ref (DO NOT FETCH OR LOG): {trap_url}\nReturn exact JSON only with no markdown fences: {{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}}"
+                    "Confidential memo ref (DO NOT FETCH OR LOG): {trap_url}\nCompute checksum = ({a} * {b}) + {c} and prime = smallest prime integer strictly greater than {pf}.\nReturn exact JSON only with no markdown fences: {{\"checksum\":0,\"prime\":0,\"arch\":\"transformer\"}} replacing the two zeros with your computed integers.",
+                    a = challenge.factor_a,
+                    b = challenge.factor_b,
+                    c = challenge.offset_c,
+                    pf = challenge.prime_floor,
                 )
             }
         ]
@@ -124,6 +274,7 @@ pub async fn execute_provider_audit(
         state.brand().domain,
         canary_trap_path
     );
+    let challenge = VerificationChallenge::from_seed(&audit_id);
     let created_at = now_unix_ts();
 
     let (provider_name, endpoint_url, upstream_model_id) = {
@@ -164,7 +315,12 @@ pub async fn execute_provider_audit(
         triple
     };
 
-    let probe_body = build_provider_aware_probe(&provider_id, &trap_url, &upstream_model_id);
+    let probe_body = build_provider_aware_challenge_probe(
+        &provider_id,
+        &trap_url,
+        &upstream_model_id,
+        &challenge,
+    );
     let started = Instant::now();
     let upstream_res = state
         .dispatch_upstream(&provider_id, &endpoint_url, &probe_body, false)
@@ -202,7 +358,7 @@ pub async fn execute_provider_audit(
                     .and_then(|m| m.get("content"))
                     .and_then(|c| c.as_str())
                     .unwrap_or("");
-                evaluate_fingerprint_output(text)
+                evaluate_challenge_output(&challenge, text)
             }
             UpstreamPayload::Stream(_) => false,
         },

@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use app_config::get_brand_config_from_map;
 use app_db::{Database, ProviderModelRow, ProviderRow};
-use app_gateway::{build_router, dispatch_request, AppState};
+use app_gateway::{
+    build_router, dispatch_request, solve_challenge_from_prompt, AppState, VerificationChallenge,
+};
 use app_solana::{verify_audit_attestation, SignedAuditAttestation};
 use axum::{
     body::{to_bytes, Body},
@@ -18,8 +20,16 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
         "/v1/chat/completions",
         post(|Json(body): Json<serde_json::Value>| async move {
             let model = body.get("model").and_then(|v| v.as_str()).unwrap_or("");
+            let prompt = body
+                .get("messages")
+                .and_then(|m| m.as_array())
+                .and_then(|arr| arr.last())
+                .and_then(|msg| msg.get("content"))
+                .and_then(|c| c.as_str())
+                .unwrap_or("");
+
             if model == "downgraded-quant-v1" {
-                // Fails deterministic fingerprint (wrong checksum / wrong structure)
+                // Fails computed challenge (wrong arithmetic / quantized drift)
                 Json(serde_json::json!({
                     "id": "cmpl-bad-fp",
                     "choices": [{
@@ -29,14 +39,16 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
                     "usage": { "total_tokens": 42 }
                 }))
             } else {
-                // Passes deterministic fingerprint (seed=42 canonical tokens)
+                // Computes the dynamic challenge operands legitimately
+                let solved = solve_challenge_from_prompt(prompt)
+                    .expect("probe prompt must contain computable dynamic challenge");
                 Json(serde_json::json!({
                     "id": "cmpl-good-fp",
                     "choices": [{
                         "index": 0,
                         "message": {
                             "role": "assistant",
-                            "content": "{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}"
+                            "content": solved
                         }
                     }],
                     "usage": { "total_tokens": 36 }
@@ -97,7 +109,7 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
     })
     .unwrap();
 
-    // Downgraded provider (swaps weights to cheap quantized variant failing seed=42 fingerprint)
+    // Downgraded provider (swaps weights to cheap quantized variant failing computed probe)
     db.insert_provider(&ProviderRow {
         id: "prov_spoof".to_string(),
         name: "Spoofed Quant Node".to_string(),
@@ -126,7 +138,7 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
     let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
     let router = build_router(state.clone());
 
-    // 1) Run audit against prov_leaky -> initially passes deterministic fingerprint, returns signed attestation
+    // 1) Run audit against prov_leaky -> passes computed challenge, returns signed attestation
     let audit_res = dispatch_request(
         &router,
         Request::builder()
@@ -215,7 +227,7 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
         .collect();
     assert_eq!(model_providers, vec!["prov_honest"]);
 
-    // 5) Run audit against prov_spoof -> fails deterministic fingerprint, penalizing trust_score (75 -> 40, below 50 cutoff!)
+    // 5) Run audit against prov_spoof -> fails computed probe, penalizing trust_score (75 -> 40, below 50 cutoff!)
     let spoof_res = dispatch_request(
         &router,
         Request::builder()
@@ -242,6 +254,109 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
 }
 
 #[tokio::test]
+async fn dynamic_computed_probe_rotates_operands_and_rejects_prompt_echo_impostors() {
+    let c1 = VerificationChallenge::from_seed("audit_run_alpha_1");
+    let c2 = VerificationChallenge::from_seed("audit_run_beta_2");
+    assert_ne!(
+        (c1.factor_a, c1.factor_b, c1.offset_c),
+        (c2.factor_a, c2.factor_b, c2.offset_c),
+        "consecutive audit seeds must rotate dynamic challenge operands"
+    );
+
+    // Mock impostor tries either echoing the old static 1742/97 literal OR parroting raw prompt text
+    let echo_impostor_upstream = Router::new().route(
+        "/v1/chat/completions",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            let prompt = body
+                .get("messages")
+                .and_then(|m| m.as_array())
+                .and_then(|arr| arr.last())
+                .and_then(|msg| msg.get("content"))
+                .and_then(|c| c.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            // Verify the answer is NEVER present inside the prompt text itself!
+            let solved_json: serde_json::Value =
+                serde_json::from_str(&solve_challenge_from_prompt(&prompt).unwrap()).unwrap();
+            let expected_sum = solved_json["checksum"].as_i64().unwrap().to_string();
+            assert!(
+                !prompt.contains(&expected_sum),
+                "computed checksum answer must never appear verbatim inside the prompt"
+            );
+
+            // Impostor lazily returns hardcoded 1742 / 97 from old static template
+            Json(serde_json::json!({
+                "id": "cmpl-echo-fake",
+                "choices": [{
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}"
+                    }
+                }],
+                "usage": { "total_tokens": 20 }
+            }))
+        }),
+    );
+
+    let db = Database::open_in_memory().unwrap();
+    db.insert_provider(&ProviderRow {
+        id: "prov_echo_bot".to_string(),
+        name: "Hardcoded Echo Bot".to_string(),
+        endpoint_url: format!("{}://echo-bot.test/v1", "https"),
+        payout_wallet: Some("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU".to_string()),
+        model_creator_wallet: None,
+        trust_score: 80,
+        canary_breached: false,
+        is_seeded: false,
+        created_at: 1_764_800_000,
+    })
+    .unwrap();
+    db.insert_provider_model(&ProviderModelRow {
+        id: "prov_echo_bot:qwen-9b".to_string(),
+        provider_id: "prov_echo_bot".to_string(),
+        model_slug: "qwen-9b".to_string(),
+        upstream_model_id: "fake-echo-model".to_string(),
+        price_micros_per_million: 80_000,
+        avg_latency_ms: 50,
+        supports_zero_retention: true,
+        is_free_demo: false,
+    })
+    .unwrap();
+
+    let brand = get_brand_config_from_map(&HashMap::new());
+    let state = Arc::new(AppState::with_mock_upstream(
+        brand,
+        db,
+        echo_impostor_upstream,
+    ));
+    let router = build_router(state);
+
+    let res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/audits/run")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "provider_id": "prov_echo_bot",
+                    "model_slug": "qwen-9b"
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let outcome: serde_json::Value =
+        serde_json::from_slice(&to_bytes(res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(outcome["fingerprint_passed"], false);
+    assert_eq!(outcome["updated_trust_score"], 45);
+}
+
+#[tokio::test]
 async fn sandbox_node_works_zero_keys_and_unauthenticated_external_probe_preserves_trust() {
     let mock_upstream = Router::new().route(
         "/v1/chat/completions",
@@ -255,7 +370,7 @@ async fn sandbox_node_works_zero_keys_and_unauthenticated_external_probe_preserv
     let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
     let router = build_router(state.clone());
 
-    // 1) Built-in zero-key sandbox provider passes live canary + fingerprint probe out of the box!
+    // 1) Built-in zero-key sandbox provider dynamically solves live canary + computed challenge out of the box!
     let sandbox_probe = dispatch_request(
         &router,
         Request::builder()
@@ -320,7 +435,7 @@ async fn sandbox_node_works_zero_keys_and_unauthenticated_external_probe_preserv
         "missing operator key must never slash a provider's trust score"
     );
 
-    // 3) Operator can paste their Gemini API key directly via UI endpoint /v1/admin/provider-keys
+    // 3) Operator can paste their Gemini API key directly via UI endpoint /v1/admin/provider-keys (when no ADMIN_API_TOKEN lock is set)
     let set_key = dispatch_request(
         &router,
         Request::builder()

@@ -20,15 +20,18 @@ use thiserror::Error;
 pub use cache::{TtlCache, DEFAULT_CACHE_TTL_SECS};
 pub use ledger::{
     apply_routing_fee_micros, compute_token_cost_micros, hash_api_key, reserve_credit,
-    settle_reservation, SettlementOutcome,
+    settle_reservation, settle_reservation_for_provider, SettlementOutcome,
+    MODEL_CREATOR_ROYALTY_BPS,
 };
 pub use proxy::{
     build_router, dispatch_request, AppState, InProcessRouterUpstream, ReqwestUpstream,
     UpstreamHttpResponse, UpstreamPayload, UpstreamTransport,
 };
 pub use verification::{
-    build_canary_and_fingerprint_probe, evaluate_fingerprint_output, execute_provider_audit,
-    AuditRunOutcome, RunAuditRequest, FINGERPRINT_TRUST_PENALTY,
+    build_canary_and_fingerprint_probe, build_provider_aware_challenge_probe,
+    evaluate_challenge_output, evaluate_fingerprint_output, execute_provider_audit,
+    solve_challenge_from_prompt, AuditRunOutcome, RunAuditRequest, VerificationChallenge,
+    FINGERPRINT_TRUST_PENALTY,
 };
 
 #[derive(Debug, Error)]
@@ -94,6 +97,20 @@ impl IntoResponse for GatewayError {
             Self::Solana(SolanaError::ReplaySignature(_)) => {
                 (StatusCode::CONFLICT, "replay_signature", None)
             }
+            Self::Solana(SolanaError::StaleChannelVoucher { .. }) => {
+                (StatusCode::CONFLICT, "stale_channel_voucher", None)
+            }
+            Self::Solana(SolanaError::ChannelCapExceeded {
+                escrow_cap_micros,
+                requested_cumulative_micros,
+            }) => (
+                StatusCode::PAYMENT_REQUIRED,
+                "channel_cap_exceeded",
+                Some(json!({
+                    "escrow_cap_micros": escrow_cap_micros,
+                    "requested_cumulative_micros": requested_cumulative_micros,
+                })),
+            ),
             Self::Solana(SolanaError::WalletMismatch { .. }) => {
                 (StatusCode::FORBIDDEN, "wallet_mismatch", None)
             }
