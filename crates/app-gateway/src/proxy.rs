@@ -108,6 +108,17 @@ mod credential_tests {
         assert!(!text.contains("none is saved") && !text.contains("sk-test-key"), "{text}");
     }
 
+    #[test]
+    fn paste_mistakes_are_flagged_and_good_keys_are_not() {
+        let good = format!("sk-or-v1-{}", "a".repeat(64));
+        assert_eq!(key_shape_warning("https://openrouter.ai/api/v1", &good), None);
+        let twice = format!("{good}{good}");
+        assert!(key_shape_warning("https://openrouter.ai/api/v1", &twice).unwrap().contains("characters"));
+        assert!(key_shape_warning("https://openrouter.ai/api/v1", &format!("{good} {good}")).unwrap().contains("space"));
+        assert!(key_shape_warning("https://openrouter.ai/api/v1", "AIzaSyExample").unwrap().contains("sk-or-"));
+        assert_eq!(key_shape_warning("https://api.example.com/v1", "anything-goes"), None);
+    }
+
     #[tokio::test]
     async fn live_mode_issues_keys_only_to_the_operator_for_a_real_wallet() {
         let env = HashMap::from([("FREE_TIER_DEMO_MODE".to_string(), "false".to_string())]);
@@ -740,6 +751,26 @@ struct ProviderKeysUpdateRequest {
     openrouter_api_key: Option<String>,
 }
 
+/// Catches the common paste mistakes before they turn into a confusing 401 later.
+fn key_shape_warning(endpoint: &str, key: &str) -> Option<String> {
+    let key = key.trim();
+    if key.chars().any(char::is_whitespace) {
+        return Some("This key contains a space or line break. It was probably pasted twice or with extra text.".into());
+    }
+    if endpoint.contains("openrouter.ai") {
+        if !key.starts_with("sk-or-") {
+            return Some("OpenRouter keys start with sk-or-. This one does not, so it may be for another service.".into());
+        }
+        if key.chars().count() > 100 {
+            return Some(format!(
+                "This key is {} characters long. An OpenRouter key is about 73, so it may be pasted twice or have extra text.",
+                key.chars().count()
+            ));
+        }
+    }
+    None
+}
+
 fn build_keys_status_json(state: &AppState) -> Value {
     json!({
         "configured": {
@@ -760,6 +791,7 @@ async fn set_provider_keys_handler(
     Json(req): Json<ProviderKeysUpdateRequest>,
 ) -> Result<Json<Value>, GatewayError> {
     state.require_operator(&headers)?;
+    let mut warning: Option<String> = None;
     if req.provider_id.is_some() || req.endpoint_url.is_some() || req.api_key.is_some() {
         let (Some(id), Some(url), Some(key)) = (req.provider_id, req.endpoint_url, req.api_key) else {
             return Err(GatewayError::InvalidRequest("Provider, destination and key are required.".into()));
@@ -777,7 +809,13 @@ async fn set_provider_keys_handler(
         if key.trim().is_empty() {
             crate::log_info!("provider key cleared provider={id} endpoint={url}");
         } else {
-            crate::log_info!("provider key saved provider={id} endpoint={url} chars={}", key.trim().chars().count());
+            let prefix: String = key.trim().chars().take(6).collect();
+            warning = key_shape_warning(&url, &key);
+            crate::log_info!(
+                "provider key saved provider={id} endpoint={url} chars={} starts_with={prefix:?}{}",
+                key.trim().chars().count(),
+                warning.as_deref().map_or(String::new(), |w| format!(" WARNING: {w}"))
+            );
         }
     } else {
         for ((id, url, _), key) in PRESET_KEYS.iter().zip([req.gemini_api_key, req.groq_api_key, req.openrouter_api_key]) {
@@ -786,7 +824,11 @@ async fn set_provider_keys_handler(
             }
         }
     }
-    Ok(Json(build_keys_status_json(&state)))
+    let mut body = build_keys_status_json(&state);
+    if let (Some(w), Some(obj)) = (warning, body.as_object_mut()) {
+        obj.insert("warning".into(), Value::String(w));
+    }
+    Ok(Json(body))
 }
 
 async fn reset_demo_providers_handler(

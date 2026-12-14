@@ -304,7 +304,8 @@ export function useStudio() {
     });
     if (!res.ok) return body.error?.message || "Update failed.";
     await refresh();
-    setNotice({ kind: "ok", text: key ? "Provider key saved." : "Provider key cleared." });
+    if (body.warning) setNotice({ kind: "warn", text: `Key saved, but check it: ${body.warning}` });
+    else setNotice({ kind: "ok", text: key ? "Provider key saved." : "Provider key cleared." });
     return null;
   }
 
