@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
         destination: `${gatewayUrl}/v1/:path*`,
       },
       {
+        source: "/health",
+        destination: `${gatewayUrl}/health`,
+      },
+      {
         source: "/api/actions/:path*",
         destination: `${gatewayUrl}/api/actions/:path*`,
       },

@@ -1,0 +1,350 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+export interface Provider {
+  provider_id: string;
+  name: string;
+  endpoint_url: string;
+  trust_score: number;
+  canary_breached: boolean;
+  is_seeded: boolean;
+  ready?: boolean;
+  samples?: number;
+  unrated?: boolean;
+  success_rate?: number | null;
+  p50_latency_ms?: number | null;
+}
+
+export interface Model {
+  id: string;
+  owned_by: string;
+  provider_name: string;
+  price_micros_per_million: number;
+  trust_score: number;
+  ready?: boolean;
+}
+
+export interface Audit {
+  audit_id: string;
+  provider_id: string;
+  provider_name: string;
+  model_slug: string;
+  canary_trap_path: string;
+  canary_breached: boolean;
+  latency_ms: number;
+}
+
+export interface ChatItem {
+  role: "user" | "assistant";
+  text: string;
+  receipt?: string;
+}
+
+export type Notice = { kind: "ok" | "warn" | "err"; text: string } | null;
+
+export type WalletKind = "phantom" | "solflare";
+
+interface SolanaProvider {
+  publicKey?: { toString: () => string } | null;
+  connect: () => Promise<unknown>;
+  disconnect?: () => Promise<void>;
+}
+
+declare global {
+  interface Window {
+    solana?: SolanaProvider;
+    solflare?: SolanaProvider;
+    phantom?: { solana?: SolanaProvider };
+  }
+}
+
+interface SolanaProvider2 extends SolanaProvider {
+  isBraveWallet?: boolean;
+}
+
+/** Brave injects its own window.solana. Never treat it as Phantom. */
+function walletProvider(kind: WalletKind): SolanaProvider | undefined {
+  if (kind === "solflare") return window.solflare;
+  if (window.phantom?.solana) return window.phantom.solana;
+  const generic = window.solana as SolanaProvider2 | undefined;
+  return generic?.isBraveWallet ? undefined : generic;
+}
+
+export interface WalletEnv {
+  phantom: boolean;
+  solflare: boolean;
+  /** Brave Wallet owns window.solana and no Phantom provider is exposed. */
+  braveShadow: boolean;
+}
+
+/** Wallet extensions inject late, so check on mount and once more after a short delay. */
+export function useWalletEnv(): WalletEnv {
+  const [env, setEnv] = useState<WalletEnv>({ phantom: false, solflare: false, braveShadow: false });
+  useEffect(() => {
+    const read = () => {
+      const phantom = Boolean(walletProvider("phantom"));
+      const brave = (window.solana as SolanaProvider2 | undefined)?.isBraveWallet === true;
+      setEnv({ phantom, solflare: Boolean(window.solflare), braveShadow: brave && !phantom });
+    };
+    read();
+    const t = window.setTimeout(read, 800);
+    return () => window.clearTimeout(t);
+  }, []);
+  return env;
+}
+
+const KEY_STORE = "vr_api_key";
+const WALLET_STORE = "vr_wallet";
+
+async function api(path: string, init?: RequestInit) {
+  const res = await fetch(path, init);
+  const body = await res.json().catch(() => ({}));
+  return { res, body };
+}
+
+function authJson(token: string) {
+  return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+}
+
+export function useStudio() {
+  const [demoMode, setDemoMode] = useState<boolean | null>(null);
+  /** True until the first gateway snapshot and session restore settle. Drives skeletons. */
+  const [booting, setBooting] = useState(true);
+  const [cluster, setCluster] = useState("devnet");
+  const [gatewayDown, setGatewayDown] = useState(false);
+
+  const [wallet, setWallet] = useState<string | null>(null);
+  const [apiKey, setApiKey] = useState("");
+  const [balanceUsd, setBalanceUsd] = useState(0);
+
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
+  const [audits, setAudits] = useState<Audit[]>([]);
+
+  const [selectedModel, setSelectedModel] = useState("");
+  const [messages, setMessages] = useState<ChatItem[]>([]);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<Notice>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [m, lb, a, h] = await Promise.all([
+        api("/v1/models"),
+        api("/v1/providers/leaderboard"),
+        api("/v1/audits"),
+        api("/health"),
+      ]);
+      const nextModels: Model[] = (m.body.data || [])
+        .slice()
+        .sort((x: Model, y: Model) => Number(!!y.ready) - Number(!!x.ready));
+      setModels(nextModels);
+      setSelectedModel((cur) => (nextModels.some((x) => x.id === cur) ? cur : nextModels[0]?.id ?? ""));
+      setProviders(lb.body.providers || []);
+      setAudits(a.body.audits || []);
+      setDemoMode(Boolean(h.body.free_tier_demo_mode));
+      setCluster(String(h.body.cluster || "devnet"));
+      setGatewayDown(false);
+    } catch {
+      setGatewayDown(true);
+    }
+  }, []);
+
+  const loadBalance = useCallback(async (key: string) => {
+    const { res, body } = await api("/v1/credits/balance", {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) return false;
+    setApiKey(key);
+    setBalanceUsd(Number(body.balance_usd ?? 0));
+    return true;
+  }, []);
+
+  /** Demo mode issues a key freely; live mode needs the operator token and a wallet. */
+  const startSession = useCallback(
+    async (walletAddr: string | null, operatorToken?: string) => {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (operatorToken) headers.Authorization = `Bearer ${operatorToken}`;
+      const { res, body } = await api("/v1/demo/issue-key", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ owner_wallet: walletAddr }),
+      });
+      if (!res.ok || !body.api_key) {
+        setNotice({ kind: "err", text: body.error?.message || "Could not start a session." });
+        return false;
+      }
+      window.localStorage.setItem(KEY_STORE, body.api_key);
+      setApiKey(body.api_key);
+      setBalanceUsd(Number(body.balance_usd ?? 0));
+      setNotice({ kind: "ok", text: "Session started." });
+      return true;
+    },
+    []
+  );
+
+  useEffect(() => {
+    const savedWallet = window.localStorage.getItem(WALLET_STORE);
+    const savedKey = window.localStorage.getItem(KEY_STORE);
+    if (savedWallet) setWallet(savedWallet);
+    void (async () => {
+      try {
+        await refresh();
+        if (savedKey && (await loadBalance(savedKey))) return;
+        const { body } = await api("/health");
+        if (body.free_tier_demo_mode) await startSession(savedWallet);
+      } catch {
+        setGatewayDown(true);
+      } finally {
+        setBooting(false);
+      }
+    })();
+  }, [refresh, loadBalance, startSession]);
+
+  async function connectWallet(kind: WalletKind) {
+    const provider = walletProvider(kind);
+    if (!provider) {
+      setNotice({ kind: "warn", text: `${kind === "solflare" ? "Solflare" : "Phantom"} is not installed in this browser.` });
+      return;
+    }
+    try {
+      await provider.connect();
+      const pk = provider.publicKey?.toString();
+      if (!pk) throw new Error("no key");
+      setWallet(pk);
+      window.localStorage.setItem(WALLET_STORE, pk);
+      // A key is bound to a wallet, so a new wallet needs a new session.
+      window.localStorage.removeItem(KEY_STORE);
+      setApiKey("");
+      setBalanceUsd(0);
+      if (demoMode) await startSession(pk);
+      else setNotice({ kind: "ok", text: "Wallet connected. Start a session in Account." });
+    } catch {
+      setNotice({ kind: "warn", text: "Wallet connection was cancelled." });
+    }
+  }
+
+  async function disconnectWallet() {
+    await Promise.all([walletProvider("phantom"), walletProvider("solflare")].map((w) => w?.disconnect?.().catch(() => undefined)));
+    window.localStorage.removeItem(WALLET_STORE);
+    window.localStorage.removeItem(KEY_STORE);
+    setWallet(null);
+    setApiKey("");
+    setBalanceUsd(0);
+  }
+
+  async function send(prompt: string) {
+    const text = prompt.trim();
+    if (!text || sending || !selectedModel) return;
+    setMessages((m) => [...m, { role: "user", text }]);
+    setSending(true);
+    try {
+      const { res, body } = await (async () => {
+        const r = await fetch("/v1/chat/completions", {
+          method: "POST",
+          headers: authJson(apiKey),
+          body: JSON.stringify({
+            model: selectedModel,
+            zero_retention: true,
+            messages: [{ role: "user", content: text }],
+          }),
+        });
+        return { res: r, body: await r.json().catch(() => ({})) };
+      })();
+      if (!res.ok) {
+        const msg = body.error?.message || `Request failed (${res.status})`;
+        setMessages((m) => [...m, { role: "assistant", text: msg }]);
+        return;
+      }
+      const charged = Number(res.headers.get("x-charged-micros") || 0);
+      const provider = res.headers.get("x-provider-id") || "unknown";
+      setMessages((m) => [
+        ...m,
+        {
+          role: "assistant",
+          text: body.choices?.[0]?.message?.content || "(empty response)",
+          receipt: `${provider} · trust ${res.headers.get("x-trust-score") ?? "-"} · charged $${(charged / 1e6).toFixed(6)}`,
+        },
+      ]);
+      await loadBalance(apiKey);
+    } catch {
+      setMessages((m) => [...m, { role: "assistant", text: "Cannot reach the gateway on port 8080." }]);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function registerProvider(input: {
+    name: string;
+    endpoint_url: string;
+    payout_wallet: string;
+    model_slug: string;
+    upstream_model_id: string;
+    price_micros_per_million: number;
+  }) {
+    const { res, body } = await api("/v1/providers/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...input, supports_zero_retention: true }),
+    });
+    if (!res.ok) {
+      setNotice({ kind: "err", text: body.error?.message || "Registration failed." });
+      return null;
+    }
+    await refresh();
+    setNotice({ kind: "ok", text: `${input.name} registered.` });
+    return body.provider?.id as string | null;
+  }
+
+  async function saveProviderKey(p: Provider, key: string, operatorToken: string) {
+    const { res, body } = await api("/v1/admin/provider-keys", {
+      method: "POST",
+      headers: authJson(operatorToken),
+      body: JSON.stringify({ provider_id: p.provider_id, endpoint_url: p.endpoint_url, api_key: key }),
+    });
+    if (!res.ok) return body.error?.message || "Update failed.";
+    await refresh();
+    setNotice({ kind: "ok", text: key ? "Provider key saved." : "Provider key cleared." });
+    return null;
+  }
+
+  async function audit(p: Provider) {
+    const slug = models.find((m) => m.owned_by === p.provider_id)?.id;
+    if (!slug) {
+      setNotice({ kind: "warn", text: "Register a model for this provider first." });
+      return;
+    }
+    const { res, body } = await api("/v1/audits/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider_id: p.provider_id, model_slug: slug, auditor_wallet: wallet }),
+    });
+    if (!res.ok) {
+      setNotice({ kind: "warn", text: body.error?.message || "Audit failed." });
+      return;
+    }
+    await refresh();
+    setNotice({ kind: "ok", text: `${p.name} checked in ${body.latency_ms} ms. Receipt signed.` });
+  }
+
+  async function simulateLeak(a: Audit) {
+    await fetch(a.canary_trap_path);
+    await refresh();
+    setNotice({ kind: "err", text: `${a.provider_name} fetched the canary link and was removed from routing.` });
+  }
+
+  async function resetDemo() {
+    await fetch("/v1/demo/reset-providers", { method: "POST" });
+    await refresh();
+  }
+
+  return {
+    booting, demoMode, cluster, gatewayDown, wallet, apiKey, balanceUsd,
+    providers, models, audits, selectedModel, setSelectedModel,
+    messages, sending, notice, setNotice,
+    refresh, startSession, connectWallet, disconnectWallet, send,
+    registerProvider, saveProviderKey, audit, simulateLeak, resetDemo,
+  };
+}
+
+export type Studio = ReturnType<typeof useStudio>;

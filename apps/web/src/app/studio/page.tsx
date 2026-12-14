@@ -1,5 +1,5 @@
-import { TruthBoardClient } from "@/components/TruthBoardClient";
+import { Studio } from "@/components/studio/Studio";
 
 export default function StudioPage() {
-  return <TruthBoardClient />;
+  return <Studio />;
 }
