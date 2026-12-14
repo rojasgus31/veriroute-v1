@@ -1,163 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ArrowUpIcon, CheckIcon, CopyIcon, FileTextIcon, MessageSquareIcon, NetworkIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
+import { CheckIcon, CopyIcon, FileTextIcon, NetworkIcon, TriangleAlertIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { EmptyState, Field, PageHeader, PendingButton, Spinner, TAP } from "./parts";
 import { RouteMap } from "./RouteMap";
 import { useWalletEnv, type Provider, type Studio } from "./useStudio";
 
 const OPENROUTER = "https://openrouter.ai/api/v1";
-
-/* ---------------------------------- Chat ---------------------------------- */
-
-export function ChatView({ s, onNeedKey, goto }: { s: Studio; onNeedKey: () => void; goto: (v: "providers" | "account") => void }) {
-  const [prompt, setPrompt] = useState("");
-  const endRef = useRef<HTMLDivElement>(null);
-  const items = s.models.map((m) => ({
-    value: m.id,
-    label: `${m.id}${m.ready === false ? " (key needed)" : ""}`,
-  }));
-  const noSession = !s.apiKey;
-  const canSend = !s.sending && !noSession && !!s.selectedModel && !!prompt.trim();
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [s.messages.length, s.sending]);
-
-  function submit() {
-    if (!canSend) return;
-    const text = prompt;
-    setPrompt("");
-    void s.send(text);
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader title="Chat" description="Requests go to the highest-trust provider that is ready." />
-
-      <div className="mb-4 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <span id="model-label" className="shrink-0 text-sm text-muted-foreground">Model</span>
-        {s.booting ? (
-          <Skeleton className="h-11 w-full rounded-lg sm:h-9 sm:w-80" />
-        ) : s.models.length === 0 ? (
-          <span className="text-sm text-muted-foreground">No models registered</span>
-        ) : (
-          <Select
-            items={items}
-            value={s.selectedModel}
-            onValueChange={(v) => {
-              if (!v) return;
-              s.setSelectedModel(v);
-              if (s.models.find((m) => m.id === v)?.ready === false) onNeedKey();
-            }}
-          >
-            <SelectTrigger aria-labelledby="model-label" className="h-11 w-full sm:h-9 sm:w-80">
-              <SelectValue placeholder="Choose a model" />
-            </SelectTrigger>
-            <SelectContent>
-              {items.map((i) => (
-                <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </div>
-
-      <div className="flex flex-1 flex-col gap-4 pb-4" aria-live="polite">
-        {s.messages.length === 0 && !s.sending && (
-          s.booting ? (
-            <div className="grid gap-3">
-              <Skeleton className="h-4 w-2/3" />
-              <Skeleton className="h-4 w-1/2" />
-            </div>
-          ) : s.models.length === 0 ? (
-            <EmptyState
-              icon={NetworkIcon}
-              title="No models yet"
-              action={<Button className={TAP} onClick={() => goto("providers")}>Add a provider</Button>}
-            >
-              Register a provider, then add its API key. Its models show up here.
-            </EmptyState>
-          ) : noSession ? (
-            <EmptyState
-              icon={MessageSquareIcon}
-              title="Start a session to chat"
-              action={<Button className={TAP} onClick={() => goto("account")}>Open account</Button>}
-            >
-              A session gives you an API key and a credit balance.
-            </EmptyState>
-          ) : (
-            <EmptyState icon={MessageSquareIcon} title="Ask anything">
-              Each reply comes with a receipt showing the provider, its trust score and what it cost.
-            </EmptyState>
-          )
-        )}
-
-        {s.messages.map((m, i) => (
-          <div
-            key={i}
-            className={cn(
-              "text-[15px] leading-relaxed",
-              m.role === "user"
-                ? "max-w-[85%] self-end rounded-2xl rounded-br-md border bg-muted px-4 py-2.5"
-                : "max-w-[92%] self-start whitespace-pre-wrap"
-            )}
-          >
-            <span className="whitespace-pre-wrap break-words">{m.text}</span>
-            {m.receipt && (
-              <div className="mt-2 break-words font-mono text-xs tabular-nums text-muted-foreground">
-                <span className="mr-1.5 inline-block size-1.5 rounded-full bg-primary align-middle" />
-                {m.receipt}
-              </div>
-            )}
-          </div>
-        ))}
-
-        {s.sending && (
-          <div role="status" className="flex items-center gap-2 self-start text-sm text-muted-foreground">
-            <Spinner />
-            Routing your request…
-          </div>
-        )}
-        <div ref={endRef} />
-      </div>
-
-      <div className="sticky bottom-0 -mx-4 border-t bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
-        {noSession && !s.booting && s.messages.length > 0 && (
-          <p className="m-0 mb-2 text-sm text-muted-foreground">Start a session in Account to send messages.</p>
-        )}
-        <div className="flex items-end gap-2">
-          <Textarea
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            placeholder="Message the model"
-            aria-label="Message"
-            rows={1}
-            className="max-h-40 min-h-11 flex-1 resize-none"
-          />
-          <Button onClick={submit} disabled={!canSend} aria-label="Send message" className="size-11 shrink-0 sm:size-10">
-            {s.sending ? <Spinner /> : <ArrowUpIcon />}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /* -------------------------------- Providers -------------------------------- */
 

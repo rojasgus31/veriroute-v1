@@ -12,7 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Spinner, TAP } from "./parts";
-import { AccountView, ChatView, ProvidersView } from "./views";
+import { AccountView, ProvidersView } from "./views";
+import { ChatView } from "./chat/ChatView";
 import { useStudio, type Provider, type Studio as StudioState } from "./useStudio";
 
 type View = "chat" | "providers" | "account";

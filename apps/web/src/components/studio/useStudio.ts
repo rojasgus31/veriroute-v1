@@ -35,11 +35,24 @@ export interface Audit {
   latency_ms: number;
 }
 
+/** What the gateway told us about one reply. Every field comes from its response headers. */
+export interface ChatReceipt {
+  provider: string;
+  trust: number | null;
+  chargedMicros: number;
+  model: string;
+}
+
 export interface ChatItem {
+  id: string;
   role: "user" | "assistant";
   text: string;
-  receipt?: string;
+  /** Set when the request failed. The text is then the error message. */
+  error?: boolean;
+  receipt?: ChatReceipt;
 }
+
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 export type Notice = { kind: "ok" | "warn" | "err"; text: string } | null;
 
@@ -236,7 +249,8 @@ export function useStudio() {
   async function send(prompt: string) {
     const text = prompt.trim();
     if (!text || sending || !selectedModel) return;
-    setMessages((m) => [...m, { role: "user", text }]);
+    const model = selectedModel;
+    setMessages((m) => [...m, { id: newId(), role: "user", text }]);
     setSending(true);
     try {
       const { res, body } = await (async () => {
@@ -244,7 +258,7 @@ export function useStudio() {
           method: "POST",
           headers: authJson(apiKey),
           body: JSON.stringify({
-            model: selectedModel,
+            model,
             zero_retention: true,
             messages: [{ role: "user", content: text }],
           }),
@@ -253,22 +267,31 @@ export function useStudio() {
       })();
       if (!res.ok) {
         const msg = body.error?.message || `Request failed (${res.status})`;
-        setMessages((m) => [...m, { role: "assistant", text: msg }]);
+        setMessages((m) => [...m, { id: newId(), role: "assistant", text: msg, error: true }]);
         return;
       }
-      const charged = Number(res.headers.get("x-charged-micros") || 0);
-      const provider = res.headers.get("x-provider-id") || "unknown";
+      const trustHeader = res.headers.get("x-trust-score");
+      const trust = trustHeader === null || trustHeader === "" ? null : Number(trustHeader);
       setMessages((m) => [
         ...m,
         {
+          id: newId(),
           role: "assistant",
           text: body.choices?.[0]?.message?.content || "(empty response)",
-          receipt: `${provider} · trust ${res.headers.get("x-trust-score") ?? "-"} · charged $${(charged / 1e6).toFixed(6)}`,
+          receipt: {
+            provider: res.headers.get("x-provider-id") || "unknown",
+            trust: trust !== null && Number.isFinite(trust) ? trust : null,
+            chargedMicros: Number(res.headers.get("x-charged-micros") || 0),
+            model,
+          },
         },
       ]);
       await loadBalance(apiKey);
     } catch {
-      setMessages((m) => [...m, { role: "assistant", text: "Cannot reach the gateway on port 8080." }]);
+      setMessages((m) => [
+        ...m,
+        { id: newId(), role: "assistant", text: "Cannot reach the gateway on port 8080.", error: true },
+      ]);
     } finally {
       setSending(false);
     }

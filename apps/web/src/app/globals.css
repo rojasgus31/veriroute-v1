@@ -326,3 +326,71 @@ html.m-enter [data-enter] .atlas-tile {
     border-color: var(--ink-hair-strong);
   }
 }
+
+/* Chat: loading shimmer, the routing sweep, and the highlighted code inside a code card. */
+.chat-shimmer {
+  border-radius: 6px;
+  background-image: linear-gradient(
+    90deg,
+    var(--muted) 25%,
+    color-mix(in oklch, var(--foreground) 12%, var(--muted)) 50%,
+    var(--muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: chat-shimmer 1.6s linear infinite;
+}
+
+.chat-sweep {
+  animation: chat-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes chat-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@keyframes chat-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+
+.chat-code pre {
+  margin: 0;
+  padding: 1rem;
+  background: transparent !important;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.chat-code code {
+  font-family: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-shimmer,
+  .chat-sweep {
+    animation: none;
+  }
+}
+
+/* The chat composer draws its own focus ring on the card around it, not on the textarea. */
+.chat-input:focus-visible {
+  outline: none;
+}
+
+/* Code blocks in chat. Shiki reads these through code-theme.ts, so the highlighting follows the palette. */
+:root {
+  --code-bg: #080b12;
+  --code-text: #eef0f5;
+  --code-comment: #5f6880;
+  --code-keyword: #38bdf8;
+  --code-string: #00e599;
+  --code-number: #f59e0b;
+  --code-function: #f2f4f8;
+  --code-type: #7dd3fc;
+  --code-property: #a3a9b8;
+  --code-punct: #7a8296;
+  --code-regex: #ff8fa3;
+  --code-danger: #e5484d;
+}
