@@ -29,6 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let brand = get_brand_config();
+    let live_mode = !brand.free_tier_demo_mode;
     let default_db = if brand.free_tier_demo_mode { "solroute.db" } else { "live.db" };
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| default_db.to_string());
     let db = Database::open(&db_path)?;
@@ -58,6 +59,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = TcpListener::bind(addr).await?;
     println!("{app_name} gateway listening on {addr} (cluster: {cluster})");
+    app_gateway::log_info!(
+        "mode={} db={db_path} operator_token={} cluster={cluster}",
+        if live_mode { "live" } else { "demo" },
+        if std::env::var("SOLROUTE_OPERATOR_TOKEN").map_or(false, |t| !t.trim().is_empty()) { "set" } else { "MISSING" }
+    );
     axum::serve(listener, router).await?;
     Ok(())
 }

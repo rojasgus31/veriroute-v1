@@ -58,12 +58,28 @@ pub(crate) fn describe_upstream_failure(
     provider_name: &str,
     status: axum::http::StatusCode,
     payload: &UpstreamPayload,
+    key_saved: bool,
+) -> String {
+    let message = describe_inner(provider_name, status, payload, key_saved);
+    crate::log_warn!("upstream refused: {message}");
+    message
+}
+
+fn describe_inner(
+    provider_name: &str,
+    status: axum::http::StatusCode,
+    payload: &UpstreamPayload,
+    key_saved: bool,
 ) -> String {
     if status == axum::http::StatusCode::UNAUTHORIZED || status == axum::http::StatusCode::FORBIDDEN {
-        return format!(
-            "{provider_name} rejected the API key (HTTP {}), or none is saved. Open Provider keys in the Studio and save a valid key for it.",
-            status.as_u16()
-        );
+        return if key_saved {
+            format!(
+                "{provider_name} rejected the saved API key (HTTP {}). Check it is valid, active and for {provider_name}, then save it again under Provider keys.",
+                status.as_u16()
+            )
+        } else {
+            format!("{provider_name} needs an API key and none is saved. Open Provider keys in the Studio and save one.")
+        };
     }
     let reason = match payload {
         UpstreamPayload::Bytes(bytes) => String::from_utf8_lossy(bytes).split_whitespace().collect::<Vec<_>>().join(" "),
@@ -208,7 +224,8 @@ pub async fn execute_provider_audit(
 
     let fingerprint_passed = match upstream_res {
         Ok(resp) if !resp.status.is_success() => {
-            let message = describe_upstream_failure(&provider_name, resp.status, &resp.payload);
+            let key_saved = state.key_is_saved(&provider_id, &endpoint_url);
+            let message = describe_upstream_failure(&provider_name, resp.status, &resp.payload, key_saved);
             let db = state.db_mutex().lock().await;
             let _ = db
                 .connection()

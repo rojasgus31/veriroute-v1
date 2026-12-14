@@ -1,3 +1,4 @@
+pub mod applog;
 pub mod blinks_and_ui;
 pub mod cache;
 pub mod landing_ui;

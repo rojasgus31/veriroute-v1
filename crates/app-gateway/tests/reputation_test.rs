@@ -380,5 +380,5 @@ async fn a_bad_model_id_shows_the_providers_reason_not_a_key_hint() {
 #[tokio::test]
 async fn a_rejected_key_still_says_so() {
     let msg = audit_error(failing_upstream(StatusCode::UNAUTHORIZED, "no auth")).await;
-    assert!(msg.contains("API key"), "{msg}");
+    assert!(msg.contains("none is saved"), "{msg}");
 }

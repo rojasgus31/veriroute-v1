@@ -140,12 +140,18 @@ fn refresh_where(db: &Database, condition: &str, now: i64) -> Result<(), Gateway
 /// This is the only writer of that column. It opens no transaction; callers may hold one.
 pub fn record_evidence(db: &Database, row: EvidenceRow, now: i64) -> Result<Reputation, GatewayError> {
     let provider_id = row.provider_id.clone();
+    let row_kind = row.kind;
     let breach = row.kind == EvidenceKind::Breach;
     db.insert_evidence(&row)?;
     if breach {
         db.connection().execute("UPDATE providers SET canary_breached = 1 WHERE id = ?1", params![provider_id])?;
     }
-    recompute_cached(db, &provider_id, now)
+    let rep = recompute_cached(db, &provider_id, now)?;
+    crate::log_info!(
+        "evidence provider={provider_id} kind={} score={} samples={}{}",
+        row_kind.as_str(), rep.score, rep.samples, if rep.unrated { " (unrated)" } else { "" }
+    );
+    Ok(rep)
 }
 
 #[cfg(test)]

@@ -14,3 +14,4 @@ out/
 
 .playwright-mcp/
 *.tsbuildinfo
+logs/

@@ -84,6 +84,31 @@ mod credential_tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_saved_key_that_the_provider_rejects_is_not_reported_as_missing() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_provider(&app_db::ProviderRow {
+            id: "p".into(), name: "Prov".into(), endpoint_url: "https://p.example/v1".into(),
+            payout_wallet: None, model_creator_wallet: None, trust_score: 50,
+            canary_breached: false, is_seeded: false, created_at: 0,
+        }).unwrap();
+        db.insert_provider_model(&app_db::ProviderModelRow {
+            id: "p:m".into(), provider_id: "p".into(), model_slug: "m".into(), upstream_model_id: "m".into(),
+            price_micros_per_million: 0, avg_latency_ms: 1, supports_zero_retention: true, is_free_demo: true,
+        }).unwrap();
+        let upstream = Router::new().route("/v1/chat/completions", post(|| async { (StatusCode::UNAUTHORIZED, "bad key") }));
+        let brand = app_config::get_brand_config_from_map(&HashMap::new());
+        let state = Arc::new(AppState::with_mock_upstream(brand, db, upstream));
+        state.set_operator_key("p", "https://p.example/v1", "sk-test-key");
+        let router = build_router(state);
+        let res = dispatch_request(&router, Request::post("/v1/audits/run")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"provider_id":"p","model_slug":"m"}"#)).unwrap()).await;
+        let text = String::from_utf8(to_bytes(res.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+        assert!(text.contains("rejected the saved API key"), "{text}");
+        assert!(!text.contains("none is saved") && !text.contains("sk-test-key"), "{text}");
+    }
+
+    #[tokio::test]
     async fn live_mode_issues_keys_only_to_the_operator_for_a_real_wallet() {
         let env = HashMap::from([("FREE_TIER_DEMO_MODE".to_string(), "false".to_string())]);
         let brand = app_config::get_brand_config_from_map(&env);
@@ -527,10 +552,21 @@ impl AppState {
                 "Set SOLROUTE_OPERATOR_TOKEN before starting the gateway.".into(),
             )
         })?;
-        if extract_bearer_token(headers)? != expected {
-            return Err(GatewayError::Unauthorized("Invalid operator token.".into()));
+        match extract_bearer_token(headers) {
+            Ok(token) if token == expected => Ok(()),
+            Ok(_) => {
+                crate::log_warn!("operator token rejected: wrong value");
+                Err(GatewayError::Unauthorized("Invalid operator token.".into()))
+            }
+            Err(e) => {
+                crate::log_warn!("operator token rejected: {e}");
+                Err(e)
+            }
         }
-        Ok(())
+    }
+
+    pub(crate) fn key_is_saved(&self, provider_id: &str, endpoint: &str) -> bool {
+        self.resolve_operator_key(provider_id, endpoint).is_some()
     }
 
     fn resolve_operator_key(&self, provider_id: &str, endpoint: &str) -> Option<String> {
@@ -568,9 +604,18 @@ impl AppState {
             return Ok(handle_builtin_sandbox_completion(body, is_stream));
         }
         let secret = self.resolve_operator_key(provider_id, endpoint_url);
-        self.upstream
+        let key = secret.as_ref().map_or("none".to_string(), |k| format!("saved ({} chars)", k.chars().count()));
+        crate::log_info!("upstream -> {provider_id} {endpoint_url} key={key} stream={is_stream}");
+        let started = std::time::Instant::now();
+        let result = self
+            .upstream
             .send_chat_completion(provider_id, endpoint_url, body, is_stream, secret)
-            .await
+            .await;
+        match &result {
+            Ok(resp) => crate::log_info!("upstream <- {provider_id} status={} ({}ms)", resp.status.as_u16(), started.elapsed().as_millis()),
+            Err(e) => crate::log_warn!("upstream <- {provider_id} transport error after {}ms: {e}", started.elapsed().as_millis()),
+        }
+        result
     }
 
     pub fn db_mutex(&self) -> &Mutex<Database> {
@@ -629,7 +674,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/credits/activate-burn", post(activate_burn_handler))
         .route("/v1/credits/x402-settle", post(x402_settle_handler))
         .route("/v1/chat/completions", post(chat_completions_handler))
+        .layer(axum::middleware::from_fn(request_logger))
         .with_state(state)
+}
+
+/// One line per request: method, path, status, time. Headers and bodies are never logged.
+async fn request_logger(req: Request<Body>, next: axum::middleware::Next) -> Response {
+    let (method, path) = (req.method().clone(), req.uri().path().to_string());
+    let started = std::time::Instant::now();
+    let res = next.run(req).await;
+    if path != "/health" && !path.starts_with("/assets") {
+        crate::log_info!("{method} {path} -> {} ({}ms)", res.status().as_u16(), started.elapsed().as_millis());
+    }
+    res
 }
 
 fn now_unix_ts() -> i64 {
@@ -713,9 +770,15 @@ async fn set_provider_keys_handler(
             params![id, url], |row| row.get(0),
         )?;
         if !exists || id == "seed_solroute_sandbox" || !url.starts_with("https://") {
+            crate::log_warn!("provider key not saved: {id} / {url} is not a registered HTTPS provider");
             return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into()));
         }
         state.set_operator_key(&id, &url, &key);
+        if key.trim().is_empty() {
+            crate::log_info!("provider key cleared provider={id} endpoint={url}");
+        } else {
+            crate::log_info!("provider key saved provider={id} endpoint={url} chars={}", key.trim().chars().count());
+        }
     } else {
         for ((id, url, _), key) in PRESET_KEYS.iter().zip([req.gemini_api_key, req.groq_api_key, req.openrouter_api_key]) {
             if let Some(key) = key.filter(|v| !v.trim().is_empty()) {
@@ -1392,6 +1455,7 @@ async fn chat_completions_handler(
             &route.provider_name,
             upstream_status,
             &upstream_resp.payload,
+            state.key_is_saved(&route.provider_id, &route.endpoint_url),
         );
         if our_fault {
             return Err(GatewayError::InvalidRequest(message));
