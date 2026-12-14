@@ -36,7 +36,7 @@ impl SignedChannelVoucher {
         nonce: u64,
     ) -> Vec<u8> {
         format!(
-            "solroute:channel:v1|{}|{}|{}|{}",
+            "sunroute:channel:v1|{}|{}|{}|{}",
             cluster.as_str(),
             channel_id.trim(),
             cumulative_micros,

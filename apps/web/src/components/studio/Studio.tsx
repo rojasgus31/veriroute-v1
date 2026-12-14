@@ -33,7 +33,7 @@ function KeyDialog({
   const [secret, setSecret] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
-  const options = s.providers.filter((p) => p.provider_id !== "seed_solroute_sandbox");
+  const options = s.providers.filter((p) => p.provider_id !== "seed_sunroute_sandbox");
   const items = options.map((p) => ({ value: p.provider_id, label: p.name }));
   const chosen = options.find((p) => p.provider_id === pid) ?? (target?.provider_id === pid ? target : null);
 
@@ -87,7 +87,7 @@ function KeyDialog({
           <div className="grid gap-1.5">
             <Label htmlFor="ko">Operator token</Label>
             <Input id="ko" className="h-11 sm:h-9" type="password" autoComplete="off" value={operatorToken} onChange={(e) => setOperatorToken(e.target.value)} />
-            <p className="m-0 text-xs text-muted-foreground">The password you set for this gateway, <span className="font-mono">SOLROUTE_OPERATOR_TOKEN</span> in the <span className="font-mono">.env</span> file. It keeps anyone else from changing keys.</p>
+            <p className="m-0 text-xs text-muted-foreground">The password you set for this gateway, <span className="font-mono">SUNROUTE_OPERATOR_TOKEN</span> in the <span className="font-mono">.env</span> file. It keeps anyone else from changing keys.</p>
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="ks">Provider API key</Label>
@@ -190,20 +190,20 @@ export function Studio() {
     <div className="landing min-h-svh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
       <aside className="sticky top-0 hidden h-svh flex-col justify-between border-r bg-card/40 p-4 lg:flex">
         <div className="grid gap-6">
-          <a href="/" className="rounded-md px-3 text-base font-semibold text-foreground no-underline outline-none focus-visible:ring-3 focus-visible:ring-ring/50">SolRoute</a>
+          <a href="/" className="rounded-md px-3 text-base font-semibold text-foreground no-underline outline-none focus-visible:ring-3 focus-visible:ring-ring/50">SunRoute</a>
           {nav}
         </div>
         {status}
       </aside>
 
       <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between border-b bg-background px-4 pt-[env(safe-area-inset-top)] lg:hidden">
-        <a href="/" className="font-semibold text-foreground no-underline">SolRoute</a>
+        <a href="/" className="font-semibold text-foreground no-underline">SunRoute</a>
         <Sheet open={menu} onOpenChange={setMenu}>
           <SheetTrigger render={<Button variant="outline" aria-label="Open menu" className="size-11" />}>
             <MenuIcon />
           </SheetTrigger>
           <SheetContent side="left" className="gap-6 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <SheetHeader className="p-0"><SheetTitle>SolRoute</SheetTitle></SheetHeader>
+            <SheetHeader className="p-0"><SheetTitle>SunRoute</SheetTitle></SheetHeader>
             {nav}
             <div className="mt-auto">{status}</div>
           </SheetContent>

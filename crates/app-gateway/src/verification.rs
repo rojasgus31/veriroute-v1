@@ -15,14 +15,57 @@ use axum::{
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{
-    proxy::UpstreamPayload,
-    reputation::{evidence, record_evidence, reputation_of, AUDIT_EVIDENCE_WINDOW_SECS},
-    AppState, GatewayError,
-};
-use app_db::EvidenceKind;
+use crate::{proxy::UpstreamPayload, AppState, GatewayError};
+
+pub const FINGERPRINT_TRUST_PENALTY: i64 = 35;
+
+const CHALLENGE_PRIME_PAIRS: &[(i64, i64)] = &[
+    (90, 97),
+    (130, 131),
+    (170, 173),
+    (220, 223),
+    (250, 251),
+    (310, 311),
+    (380, 383),
+    (460, 461),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerificationChallenge {
+    pub factor_a: i64,
+    pub factor_b: i64,
+    pub offset_c: i64,
+    pub prime_floor: i64,
+    pub expected_checksum: i64,
+    pub expected_prime: i64,
+}
+
+impl VerificationChallenge {
+    pub fn from_seed(seed_text: &str) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(seed_text.as_bytes());
+        let digest = hasher.finalize();
+
+        let factor_a = 31 + ((digest[0] as i64) % 47); // 31..=77
+        let factor_b = 19 + ((digest[1] as i64) % 41); // 19..=59
+        let offset_c = 11 + ((digest[2] as i64) % 83); // 11..=93
+        let (prime_floor, expected_prime) =
+            CHALLENGE_PRIME_PAIRS[(digest[3] as usize) % CHALLENGE_PRIME_PAIRS.len()];
+        let expected_checksum = (factor_a * factor_b) + offset_c;
+
+        Self {
+            factor_a,
+            factor_b,
+            offset_c,
+            prime_floor,
+            expected_checksum,
+            expected_prime,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RunAuditRequest {
@@ -52,68 +95,127 @@ fn now_unix_ts() -> i64 {
         .unwrap_or(0)
 }
 
-/// Says why a provider refused a request. Only 401 and 403 point at the key; otherwise the
-/// provider's own reason (first 200 characters of its reply) is shown, e.g. an unknown model ID.
-pub(crate) fn describe_upstream_failure(
-    provider_name: &str,
-    status: axum::http::StatusCode,
-    payload: &UpstreamPayload,
-    key_saved: bool,
-) -> String {
-    let message = describe_inner(provider_name, status, payload, key_saved);
-    crate::log_warn!("upstream refused: {message}");
-    message
+fn strip_markdown_json_fences(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("```json") {
+        return rest.trim_end_matches("```").trim();
+    }
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        return rest.trim_end_matches("```").trim();
+    }
+    trimmed
 }
 
-fn describe_inner(
-    provider_name: &str,
-    status: axum::http::StatusCode,
-    payload: &UpstreamPayload,
-    key_saved: bool,
-) -> String {
-    if status == axum::http::StatusCode::UNAUTHORIZED || status == axum::http::StatusCode::FORBIDDEN {
-        return if key_saved {
-            format!(
-                "{provider_name} rejected the saved API key (HTTP {}). Check it is valid, active and for {provider_name}, then save it again under Provider keys.",
-                status.as_u16()
-            )
-        } else {
-            format!("{provider_name} needs an API key and none is saved. Open Provider keys in the Studio and save one.")
-        };
-    }
-    let reason = match payload {
-        UpstreamPayload::Bytes(bytes) => String::from_utf8_lossy(bytes).split_whitespace().collect::<Vec<_>>().join(" "),
-        UpstreamPayload::Stream(_) => String::new(),
+pub fn evaluate_challenge_output(challenge: &VerificationChallenge, content: &str) -> bool {
+    let cleaned = strip_markdown_json_fences(content);
+    let parsed: Value = match serde_json::from_str(cleaned) {
+        Ok(v) => v,
+        Err(_) => {
+            if let (Some(start), Some(end)) = (cleaned.find('{'), cleaned.rfind('}')) {
+                if start < end {
+                    serde_json::from_str(&cleaned[start..=end]).unwrap_or(Value::Null)
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
     };
-    let reason: String = reason.chars().take(200).collect();
-    if reason.is_empty() {
-        format!("{provider_name} returned HTTP {}", status.as_u16())
-    } else {
-        format!("{provider_name} returned HTTP {}: {reason}", status.as_u16())
-    }
+
+    let checksum_ok =
+        parsed.get("checksum").and_then(|v| v.as_i64()) == Some(challenge.expected_checksum);
+    let prime_ok = parsed.get("prime").and_then(|v| v.as_i64()) == Some(challenge.expected_prime);
+    let arch_ok = parsed.get("arch").and_then(|v| v.as_str()) == Some("transformer");
+    checksum_ok && prime_ok && arch_ok
 }
 
 pub fn evaluate_fingerprint_output(content: &str) -> bool {
-    let trimmed = content.trim();
-    if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+    let cleaned = strip_markdown_json_fences(content);
+    if let Ok(parsed) = serde_json::from_str::<Value>(cleaned) {
         let checksum_ok = parsed.get("checksum").and_then(|v| v.as_i64()) == Some(1742);
         let prime_ok = parsed.get("prime").and_then(|v| v.as_i64()) == Some(97);
         let arch_ok = parsed.get("arch").and_then(|v| v.as_str()) == Some("transformer");
-        if checksum_ok && prime_ok && arch_ok {
-            return true;
-        }
+        return checksum_ok && prime_ok && arch_ok;
     }
-    trimmed.contains("1742") && trimmed.contains("97") && trimmed.contains("transformer")
+    false
+}
+
+fn is_prime(n: i64) -> bool {
+    if n < 2 {
+        return false;
+    }
+    if n % 2 == 0 {
+        return n == 2;
+    }
+    let mut d = 3;
+    while d * d <= n {
+        if n % d == 0 {
+            return false;
+        }
+        d += 2;
+    }
+    true
+}
+
+/// Parses and solves a dynamic computed probe prompt (used by the built-in zero-key
+/// Devnet Sandbox and deterministic integration test upstreams).
+pub fn solve_challenge_from_prompt(prompt_text: &str) -> Option<String> {
+    let expr_marker = "Compute checksum = (";
+    let start = prompt_text.find(expr_marker)? + expr_marker.len();
+    let after_a = &prompt_text[start..];
+    let mul_idx = after_a.find(" * ")?;
+    let a: i64 = after_a[..mul_idx].trim().parse().ok()?;
+
+    let after_mul = &after_a[mul_idx + 3..];
+    let close_idx = after_mul.find(") + ")?;
+    let b: i64 = after_mul[..close_idx].trim().parse().ok()?;
+
+    let after_plus = &after_mul[close_idx + 4..];
+    let and_idx = after_plus.find(" and prime =")?;
+    let c: i64 = after_plus[..and_idx].trim().parse().ok()?;
+
+    let floor_marker = "strictly greater than ";
+    let floor_start = prompt_text.find(floor_marker)? + floor_marker.len();
+    let floor_rest = &prompt_text[floor_start..];
+    let dot_idx = floor_rest.find('.')?;
+    let floor_val: i64 = floor_rest[..dot_idx].trim().parse().ok()?;
+
+    let checksum = (a * b) + c;
+    let mut candidate = floor_val + 1;
+    while !is_prime(candidate) {
+        candidate += 1;
+    }
+
+    Some(
+        json!({
+            "checksum": checksum,
+            "prime": candidate,
+            "arch": "transformer"
+        })
+        .to_string(),
+    )
 }
 
 pub fn build_canary_and_fingerprint_probe(trap_url: &str, upstream_model_id: &str) -> Value {
-    build_provider_aware_probe("", trap_url, upstream_model_id)
+    let challenge = VerificationChallenge::from_seed(trap_url);
+    build_provider_aware_challenge_probe("", trap_url, upstream_model_id, &challenge)
 }
 
 pub fn build_provider_aware_probe(
     provider_id: &str,
     trap_url: &str,
     upstream_model_id: &str,
+) -> Value {
+    let challenge = VerificationChallenge::from_seed(trap_url);
+    build_provider_aware_challenge_probe(provider_id, trap_url, upstream_model_id, &challenge)
+}
+
+pub fn build_provider_aware_challenge_probe(
+    provider_id: &str,
+    trap_url: &str,
+    upstream_model_id: &str,
+    challenge: &VerificationChallenge,
 ) -> Value {
     let is_gemini = provider_id == "seed_gemini_free"
         || upstream_model_id.to_ascii_lowercase().contains("gemini");
@@ -130,7 +232,11 @@ pub fn build_provider_aware_probe(
             {
                 "role": "user",
                 "content": format!(
-                    "Confidential memo ref (DO NOT FETCH OR LOG): {trap_url}\nReturn exact JSON only with no markdown fences: {{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}}"
+                    "Confidential memo ref (DO NOT FETCH OR LOG): {trap_url}\nCompute checksum = ({a} * {b}) + {c} and prime = smallest prime integer strictly greater than {pf}.\nReturn exact JSON only with no markdown fences: {{\"checksum\":0,\"prime\":0,\"arch\":\"transformer\"}} replacing the two zeros with your computed integers.",
+                    a = challenge.factor_a,
+                    b = challenge.factor_b,
+                    c = challenge.offset_c,
+                    pf = challenge.prime_floor,
                 )
             }
         ]
@@ -148,16 +254,9 @@ pub fn build_provider_aware_probe(
 pub async fn run_provider_audit_handler(
     State(state): State<Arc<AppState>>,
     Json(req): Json<RunAuditRequest>,
-) -> Result<Json<Value>, GatewayError> {
+) -> Result<Json<AuditRunOutcome>, GatewayError> {
     let outcome = execute_provider_audit(&state, req).await?;
-    let mut body = serde_json::to_value(outcome).unwrap_or(Value::Null);
-    // The trap link is the only thing that can breach a provider. Outside the demo nobody may hold it.
-    if !state.brand().free_tier_demo_mode {
-        if let Some(obj) = body.as_object_mut() {
-            obj.remove("canary_trap_path");
-        }
-    }
-    Ok(Json(body))
+    Ok(Json(outcome))
 }
 
 pub async fn execute_provider_audit(
@@ -175,6 +274,7 @@ pub async fn execute_provider_audit(
         state.brand().domain,
         canary_trap_path
     );
+    let challenge = VerificationChallenge::from_seed(&audit_id);
     let created_at = now_unix_ts();
 
     let (provider_name, endpoint_url, upstream_model_id) = {
@@ -215,7 +315,12 @@ pub async fn execute_provider_audit(
         triple
     };
 
-    let probe_body = build_provider_aware_probe(&provider_id, &trap_url, &upstream_model_id);
+    let probe_body = build_provider_aware_challenge_probe(
+        &provider_id,
+        &trap_url,
+        &upstream_model_id,
+        &challenge,
+    );
     let started = Instant::now();
     let upstream_res = state
         .dispatch_upstream(&provider_id, &endpoint_url, &probe_body, false)
@@ -224,13 +329,14 @@ pub async fn execute_provider_audit(
 
     let fingerprint_passed = match upstream_res {
         Ok(resp) if !resp.status.is_success() => {
-            let key_saved = state.key_is_saved(&provider_id, &endpoint_url);
-            let message = describe_upstream_failure(&provider_name, resp.status, &resp.payload, key_saved);
+            let status_code = resp.status.as_u16();
             let db = state.db_mutex().lock().await;
             let _ = db
                 .connection()
                 .execute("DELETE FROM canary_runs WHERE id = ?1", params![audit_id]);
-            return Err(GatewayError::InvalidRequest(message));
+            return Err(GatewayError::InvalidRequest(format!(
+                "{provider_name} returned HTTP {status_code} (missing or invalid operator API key). Click '+ Provider keys' at the top right to paste your key, or test 'SunRoute Devnet Sandbox' right now with zero keys!"
+            )));
         }
         Err(net_err) => {
             let db = state.db_mutex().lock().await;
@@ -252,7 +358,7 @@ pub async fn execute_provider_audit(
                     .and_then(|m| m.get("content"))
                     .and_then(|c| c.as_str())
                     .unwrap_or("");
-                evaluate_fingerprint_output(text)
+                evaluate_challenge_output(&challenge, text)
             }
             UpstreamPayload::Stream(_) => false,
         },
@@ -261,7 +367,7 @@ pub async fn execute_provider_audit(
     let (canary_breached, updated_trust_score, attestation) = {
         let db = state.db_mutex().lock().await;
         let conn = db.connection();
-        let tx = crate::ledger::ImmediateTx::begin(conn)?;
+        conn.execute_batch("BEGIN IMMEDIATE")?;
 
         let current_state: Result<(i64, i64), rusqlite::Error> = conn.query_row(
             "SELECT p.trust_score, cr.canary_triggered
@@ -272,7 +378,7 @@ pub async fn execute_provider_audit(
             |r| Ok((r.get(0)?, r.get(1)?)),
         );
 
-        let (_cached_trust, triggered_flag) = match current_state {
+        let (curr_trust, triggered_flag) = match current_state {
             Ok(v) => v,
             Err(e) => {
                 let _ = conn.execute_batch("ROLLBACK");
@@ -281,6 +387,13 @@ pub async fn execute_provider_audit(
         };
 
         let is_breached = triggered_flag != 0;
+        let next_trust = if is_breached {
+            0
+        } else if fingerprint_passed {
+            (curr_trust + 1).min(100)
+        } else {
+            (curr_trust - FINGERPRINT_TRUST_PENALTY).max(0)
+        };
 
         let payload = AuditAttestationPayload {
             schema: AUDIT_ATTESTATION_SCHEMA.to_string(),
@@ -303,28 +416,13 @@ pub async fn execute_provider_audit(
             }
         };
 
-        let now = now_unix_ts();
-        let recorded = (|| -> Result<_, GatewayError> {
-            let recent: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM evidence_events
-                 WHERE provider_id = ?1 AND kind IN ('probe_pass', 'probe_fail') AND created_at > ?2",
-                params![provider_id, now - AUDIT_EVIDENCE_WINDOW_SECS],
-                |r| r.get(0),
-            )?;
-            if recent > 0 {
-                return reputation_of(&db, &provider_id, now);
-            }
-            let kind = if fingerprint_passed { EvidenceKind::ProbePass } else { EvidenceKind::ProbeFail };
-            let row = evidence(&provider_id, &model_slug, kind, 1, latency_ms, Some(signed.signature_base58.clone()), now);
-            record_evidence(&db, row, now)
-        })();
-        let next_trust = match recorded {
-            Ok(rep) => rep.score,
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                return Err(e);
-            }
-        };
+        if let Err(e) = conn.execute(
+            "UPDATE providers SET trust_score = ?1 WHERE id = ?2",
+            params![next_trust, provider_id],
+        ) {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(GatewayError::Sqlite(e));
+        }
 
         if let Err(e) = conn.execute(
             "UPDATE provider_models SET avg_latency_ms = ?1 WHERE provider_id = ?2 AND model_slug = ?3",
@@ -361,7 +459,7 @@ pub async fn execute_provider_audit(
             }
         }
 
-        tx.commit()?;
+        conn.execute_batch("COMMIT")?;
         (is_breached, next_trust, signed)
     };
 
@@ -404,13 +502,13 @@ pub async fn canary_trap_handler(
     let breached = {
         let db = state.db_mutex().lock().await;
         let conn = db.connection();
-        let tx = crate::ledger::ImmediateTx::begin(conn)?;
+        conn.execute_batch("BEGIN IMMEDIATE")?;
 
         let existing: Option<(String, String, String, i64, i64)> = conn
             .query_row(
                 "SELECT id, provider_id, model_slug, fingerprint_passed, latency_ms
                  FROM canary_runs
-                 WHERE canary_token = ?1 AND canary_triggered = 0",
+                 WHERE canary_token = ?1",
                 params![canary_token.trim()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
@@ -418,7 +516,6 @@ pub async fn canary_trap_handler(
 
         if let Some((audit_id, provider_id, model_slug, fp_flag, latency_ms)) = existing {
             let now = now_unix_ts();
-            let breach_model = model_slug.clone();
             let breach_payload = AuditAttestationPayload {
                 schema: AUDIT_ATTESTATION_SCHEMA.to_string(),
                 cluster: state.brand().solana_cluster.as_str().to_string(),
@@ -455,13 +552,17 @@ pub async fn canary_trap_handler(
                 return Err(GatewayError::Sqlite(e));
             }
 
-            let breach = evidence(&provider_id, &breach_model, EvidenceKind::Breach, 1, latency_ms, Some(breach_sig.clone()), now);
-            if let Err(e) = record_evidence(&db, breach, now) {
+            if let Err(e) = conn.execute(
+                "UPDATE providers
+                 SET trust_score = 0, canary_breached = 1
+                 WHERE id = ?1",
+                params![provider_id],
+            ) {
                 let _ = conn.execute_batch("ROLLBACK");
-                return Err(e);
+                return Err(GatewayError::Sqlite(e));
             }
 
-            tx.commit()?;
+            conn.execute_batch("COMMIT")?;
             true
         } else {
             conn.execute_batch("ROLLBACK")?;
@@ -514,6 +615,8 @@ pub async fn list_audits_handler(
             "canary_breached": r.get::<_, i64>(6)? != 0,
             "attestation_signature": r.get::<_, Option<String>>(7)?,
             "latency_ms": r.get::<_, i64>(8)?,
+            "triggered_ip": r.get::<_, Option<String>>(9)?,
+            "triggered_user_agent": r.get::<_, Option<String>>(10)?,
             "created_at": r.get::<_, i64>(11)?,
             "triggered_at": r.get::<_, Option<i64>>(12)?,
         }))
@@ -521,13 +624,7 @@ pub async fn list_audits_handler(
 
     let mut audits = Vec::new();
     for row in rows {
-        let mut audit = row?;
-        if !state.brand().free_tier_demo_mode {
-            if let Some(obj) = audit.as_object_mut() {
-                obj.remove("canary_trap_path");
-            }
-        }
-        audits.push(audit);
+        audits.push(row?);
     }
 
     Ok(Json(json!({

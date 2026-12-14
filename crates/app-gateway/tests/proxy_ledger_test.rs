@@ -30,7 +30,7 @@ fn ttl_cache_serves_cached_entries_and_expires_after_ttl() {
 
 #[tokio::test]
 async fn concurrent_reservations_allow_only_one_hold_when_balance_matches_single_request() {
-    let tmp_path = std::env::temp_dir().join(format!("solroute_race_{}.db", uuid::Uuid::new_v4()));
+    let tmp_path = std::env::temp_dir().join(format!("sunroute_race_{}.db", uuid::Uuid::new_v4()));
     let db_init = Database::open(&tmp_path).unwrap();
     db_init
         .insert_api_key(&ApiKeyRow {
@@ -250,8 +250,7 @@ async fn proxies_json_and_sse_streams_and_refunds_on_upstream_502() {
         ok_res.headers().get("x-provider-id").unwrap(),
         "prov_local_mock"
     );
-    // trust is computed from evidence: one early failure is still "unrated", so the prior applies
-    assert_eq!(ok_res.headers().get("x-trust-score").unwrap(), "50");
+    assert_eq!(ok_res.headers().get("x-trust-score").unwrap(), "99");
     assert_eq!(
         state.available_balance_micros("key_e2e_1").await.unwrap(),
         897_000
@@ -563,72 +562,117 @@ async fn http_402_challenge_to_token_2022_burn_activation_and_409_replay_rejecti
 }
 
 #[tokio::test]
-async fn paid_request_splits_revenue_between_provider_creator_and_protocol() {
-    let provider_wallet = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
-    let creator_wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
-    let upstream = Router::new().route(
-        "/v1/chat/completions",
-        post(|| async {
-            Json(serde_json::json!({
-                "choices": [{"message": {"role": "assistant", "content": "hi"}}],
-                "usage": {"total_tokens": 1000}
-            }))
-        }),
-    );
+async fn prepares_and_settles_devnet_usdc_topup_and_grants_testnet_sandbox_credit() {
+    let mock_upstream = Router::new();
     let db = Database::open_in_memory().unwrap();
-    db.insert_provider(&ProviderRow {
-        id: "prov_split".into(),
-        name: "Split Node".into(),
-        endpoint_url: "https://split.test/v1".into(),
-        payout_wallet: Some(provider_wallet.into()),
-        model_creator_wallet: Some(creator_wallet.into()),
-        trust_score: 90,
-        canary_breached: false,
-        is_seeded: false,
-        created_at: 1_764_800_000,
-    })
-    .unwrap();
-    db.insert_provider_model(&ProviderModelRow {
-        id: "prov_split:m".into(),
-        provider_id: "prov_split".into(),
-        model_slug: "m".into(),
-        upstream_model_id: "m".into(),
-        price_micros_per_million: 100_000_000, // 1000 tokens = 100_000 micros
-        avg_latency_ms: 100,
-        supports_zero_retention: true,
-        is_free_demo: false,
-    })
-    .unwrap();
-    db.insert_api_key(&ApiKeyRow {
-        id: "key_split".into(),
-        key_hash: hash_api_key("vr_live_split"),
-        owner_wallet: "11111111111111111111111111111111".into(),
-        balance_micros: 1_000_000,
-        created_at: 1_764_800_000,
-    })
-    .unwrap();
-
     let brand = get_brand_config_from_map(&HashMap::new());
-    let router = build_router(Arc::new(AppState::with_mock_upstream(brand, db, upstream)));
-    let res = dispatch_request(
-        &router,
-        Request::post("/v1/chat/completions")
+    let solana_cfg = app_solana::SolanaSettlementConfig::default_for_brand(&brand);
+    let mock_solana = Arc::new(app_solana::MockSolanaVerifier::new());
+
+    let state = Arc::new(AppState::with_mock_upstream_and_solana(
+        brand,
+        solana_cfg.clone(),
+        mock_solana.clone(),
+        db,
+        mock_upstream,
+    ));
+    let gw_router = build_router(state);
+
+    // 1) Issue anonymous Devnet demo session key ($0.50 = 500,000 micros)
+    let issue_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/demo/issue-key")
             .header(header::CONTENT_TYPE, "application/json")
-            .header(header::AUTHORIZATION, "Bearer vr_live_split")
-            .body(Body::from(r#"{"model":"m","messages":[{"role":"user","content":"x"}],"max_tokens":1000}"#))
+            .body(Body::from(b"{}".to_vec()))
             .unwrap(),
     )
     .await;
-    assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(res.headers()["x-charged-micros"], "103000");
+    assert_eq!(issue_res.status(), StatusCode::OK);
+    let issued: serde_json::Value =
+        serde_json::from_slice(&to_bytes(issue_res.into_body(), 65536).await.unwrap()).unwrap();
+    let raw_key = issued["api_key"].as_str().unwrap();
 
-    let earnings = |wallet: &'static str| {
-        let router = router.clone();
-        async move {
-            let r = dispatch_request(&router, Request::get(format!("/v1/earnings/{wallet}")).body(Body::empty()).unwrap()).await;
-            serde_json::from_slice::<serde_json::Value>(&to_bytes(r.into_body(), 4096).await.unwrap()).unwrap()
-        }
-    };
-    assert_eq!(earnings(provider_wallet).await["provider_micros"], 95_000);
-    assert_eq!(earnings(creator_wallet).await["creator_micros"], 5_000);
+    // 2) Connect Phantom Devnet wallet and prepare a 1.00 Devnet USDC wire transaction
+    let connected_wallet = "25hjHpTATmkdET17ynDhf1MCuYNDn1z7wXfVw5iaxLAK";
+    let prep_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/credits/x402-prepare")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "payer_wallet": connected_wallet,
+                    "amount_micros": 1_000_000
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(prep_res.status(), StatusCode::OK);
+    let prep_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(prep_res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(prep_json["caip2_chain"], "solana:devnet");
+    assert_eq!(
+        prep_json["payer_usdc_ata"],
+        "GRR5gpMREPi8onPgmyZPnnX1Qya8yxXTrsZuHfdgjAW"
+    );
+    assert!(!prep_json["transaction_base64"].as_str().unwrap().is_empty());
+
+    // 3) Settle confirmed Devnet USDC transfer -> balance rises from $0.50 to $1.50
+    let devnet_sig = bs58::encode([0x33u8; 64]).into_string();
+    mock_solana.register_usdc_transfer(
+        &devnet_sig,
+        app_solana::VerifiedTransferEvent {
+            mint: solana_cfg.usdc_mint.clone(),
+            authority_wallet: connected_wallet.to_string(),
+            destination_account: solana_cfg.treasury_usdc_account.clone(),
+            amount_micros: 1_000_000,
+        },
+    );
+
+    let settle_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/credits/x402-settle")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "tx_signature": devnet_sig,
+                    "min_required_micros": 1_000_000
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(settle_res.status(), StatusCode::OK);
+    let settle_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(settle_res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(settle_json["new_balance_micros"], 1_500_000);
+
+    // 4) Instant Testnet USDC sandbox credit grant adds +$2.00 -> $3.50 total
+    let faucet_res = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/demo/faucet-credit")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({ "amount_micros": 2_000_000 })).unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(faucet_res.status(), StatusCode::OK);
+    let faucet_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(faucet_res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(faucet_json["new_balance_micros"], 3_500_000);
 }

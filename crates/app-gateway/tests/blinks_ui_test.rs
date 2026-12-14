@@ -15,14 +15,25 @@ use axum::{
 async fn serves_flagship_landing_studio_ui_dynamic_og_svg_receipts_and_solana_blinks_actions() {
     let mock_upstream = Router::new().route(
         "/v1/chat/completions",
-        post(|| async move {
+        post(|Json(payload): Json<serde_json::Value>| async move {
+            let joined_prompts = payload["messages"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m["content"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            let content = app_gateway::verification::solve_challenge_from_prompt(&joined_prompts)
+                .unwrap_or_else(|| "{\"arch\":\"transformer\"}".to_string());
             Json(serde_json::json!({
                 "id": "cmpl-ui-1",
                 "choices": [{
                     "index": 0,
                     "message": {
                         "role": "assistant",
-                        "content": "{\"checksum\":1742,\"prime\":97,\"arch\":\"transformer\"}"
+                        "content": content
                     }
                 }],
                 "usage": { "total_tokens": 32 }
@@ -217,14 +228,30 @@ async fn studio_and_static_assets_have_zero_purple_block_path_traversal_and_onbo
     let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
     let router = build_router(state);
 
-    // 1) GET /studio hands off to the Next.js Studio
+    // 1) GET /studio serves the prerendered Studio from the Next.js build; without a build it redirects
+    let build_dir = std::env::temp_dir().join("sunroute-studio-build-test");
+    std::fs::create_dir_all(build_dir.join("server/app")).unwrap();
+    std::fs::write(build_dir.join("server/app/studio.html"), "<!DOCTYPE html><html>studio build</html>").unwrap();
+    std::env::set_var("STUDIO_BUILD_DIR", &build_dir);
     let studio_res = dispatch_request(
         &router,
         Request::builder().method("GET").uri("/studio").body(Body::empty()).unwrap(),
     )
     .await;
-    assert_eq!(studio_res.status(), StatusCode::TEMPORARY_REDIRECT);
-    assert!(studio_res.headers()[header::LOCATION].to_str().unwrap().ends_with("/studio"));
+    assert_eq!(studio_res.status(), StatusCode::OK);
+    assert!(studio_res.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"));
+    let studio_body = to_bytes(studio_res.into_body(), 1024 * 1024).await.unwrap();
+    assert!(String::from_utf8_lossy(&studio_body).contains("studio build"));
+
+    std::env::set_var("STUDIO_BUILD_DIR", build_dir.join("missing"));
+    let no_build = dispatch_request(
+        &router,
+        Request::builder().method("GET").uri("/studio").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(no_build.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert!(no_build.headers()[header::LOCATION].to_str().unwrap().ends_with("/studio"));
+    std::env::remove_var("STUDIO_BUILD_DIR");
 
     // 2) GET /assets/system.css serves kit CSS and blocks ../ path traversal
     let css_res = dispatch_request(

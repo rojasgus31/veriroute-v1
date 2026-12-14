@@ -24,7 +24,7 @@ export function RouteMap({ providers }: { providers: Provider[] }) {
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label={`Routing map: requests enter the SolRoute gateway and reach ${shown.length} provider${shown.length === 1 ? "" : "s"}.`}
+        aria-label={`Routing map: requests enter the SunRoute gateway and reach ${shown.length} provider${shown.length === 1 ? "" : "s"}.`}
         className="block h-auto w-full"
       >
         {/* request to gateway */}
@@ -58,7 +58,7 @@ export function RouteMap({ providers }: { providers: Provider[] }) {
         <text x={60} y={cy + 4} textAnchor="middle" className="fill-foreground text-[12px]" style={{ fontFamily: "var(--sans)" }}>Your request</text>
 
         <rect x={196} y={cy - 22} width={120} height={44} rx={10} className="fill-secondary stroke-primary" strokeWidth={1.5} />
-        <text x={256} y={cy + 4} textAnchor="middle" className="fill-foreground text-[13px]" style={{ fontFamily: "var(--sans)", fontWeight: 500 }}>SolRoute</text>
+        <text x={256} y={cy + 4} textAnchor="middle" className="fill-foreground text-[13px]" style={{ fontFamily: "var(--sans)", fontWeight: 500 }}>SunRoute</text>
       </svg>
       <figcaption className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <Legend className="bg-primary" label="Ready" />

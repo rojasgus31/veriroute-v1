@@ -32,7 +32,11 @@ function ProviderRow({ s, p, onKey }: { s: Studio; p: Provider; onKey: (p: Provi
         <div className="mt-1 truncate font-mono text-xs text-muted-foreground">{p.endpoint_url}</div>
         <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
           <span className="tabular-nums">
-            {p.unrated ? "Unrated, not enough checks yet" : `Trust ${p.trust_score}/100 from ${p.samples ?? 0} checks`}
+            {p.unrated
+              ? "Unrated, not enough checks yet"
+              : p.samples === undefined
+                ? `Trust ${p.trust_score}/100`
+                : `Trust ${p.trust_score}/100 from ${p.samples} checks`}
           </span>
           <span aria-hidden className="h-1 w-16 overflow-hidden rounded-full bg-muted">
             <span className={cn("block h-full", removed ? "bg-destructive" : "bg-primary")} style={{ width: `${Math.max(0, Math.min(100, p.trust_score))}%` }} />
@@ -40,7 +44,7 @@ function ProviderRow({ s, p, onKey }: { s: Studio; p: Provider; onKey: (p: Provi
         </div>
       </div>
       <div className="flex gap-2">
-        {p.provider_id !== "seed_solroute_sandbox" && (
+        {p.provider_id !== "seed_sunroute_sandbox" && (
           <Button variant="outline" className={cn(TAP, "flex-1 sm:flex-none")} onClick={() => onKey(p)}>API key</Button>
         )}
         <PendingButton className="flex-1 sm:flex-none" disabled={removed || needsKey} onAction={() => s.audit(p)}>
@@ -105,7 +109,7 @@ function AddProvider({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) 
           <Field id="e" label="API base URL (HTTPS)"><Input id="e" required type="url" className="h-11 sm:h-9" value={f.endpoint_url} onChange={set("endpoint_url")} placeholder="https://api.openai.com/v1" /></Field>
           <Field id="w" label="Payout wallet (Solana)"><Input id="w" required value={wallet} onChange={set("payout_wallet")} className="h-11 font-mono sm:h-9" /></Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="s" label="Model name in SolRoute"><Input id="s" required className="h-11 sm:h-9" value={f.model_slug} onChange={set("model_slug")} placeholder="gemma-26b-free" /></Field>
+            <Field id="s" label="Model name in SunRoute"><Input id="s" required className="h-11 sm:h-9" value={f.model_slug} onChange={set("model_slug")} placeholder="gemma-26b-free" /></Field>
             <Field id="u" label="Provider's exact model ID"><Input id="u" className="h-11 sm:h-9" value={f.upstream_model_id} onChange={set("upstream_model_id")} placeholder="google/gemma-4-26b-a4b-it:free" />
               <p className="m-0 text-xs text-muted-foreground">Copy it from the provider's model list. It is not the provider's name.</p></Field>
           </div>
@@ -153,7 +157,7 @@ function Receipt({ s, a }: { s: Studio; a: Studio["audits"][number] }) {
 
 export function ProvidersView({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) {
   const [tab, setTab] = useState("list");
-  const shown = s.providers.filter((p) => p.provider_id !== "seed_solroute_sandbox" || s.demoMode);
+  const shown = s.providers.filter((p) => p.provider_id !== "seed_sunroute_sandbox" || s.demoMode);
   return (
     <div>
       <PageHeader title="Providers" description="Who can serve requests, and the signed checks that keep them honest." />
@@ -322,7 +326,7 @@ export function AccountView({
             {s.booting ? (
               <Skeleton className="h-11 w-full sm:h-9" />
             ) : s.apiKey ? (
-              <Field id="k" label="Your SolRoute API key">
+              <Field id="k" label="Your SunRoute API key">
                 <div className="flex gap-2">
                   <Input id="k" readOnly value={s.apiKey} className="h-11 min-w-0 flex-1 font-mono sm:h-9" />
                   <CopyButton value={s.apiKey} />
@@ -332,7 +336,7 @@ export function AccountView({
               <>
                 <Field id="t" label="Operator token">
                   <Input id="t" type="password" autoComplete="off" className="h-11 sm:h-9" value={operatorToken} onChange={(e) => setOperatorToken(e.target.value)} />
-                  <p className="m-0 text-xs text-muted-foreground">The password you set for this gateway, <span className="font-mono">SOLROUTE_OPERATOR_TOKEN</span> in the <span className="font-mono">.env</span> file. Only the operator can start sessions and change provider keys.</p>
+                  <p className="m-0 text-xs text-muted-foreground">The password you set for this gateway, <span className="font-mono">SUNROUTE_OPERATOR_TOKEN</span> in the <span className="font-mono">.env</span> file. Only the operator can start sessions and change provider keys.</p>
                 </Field>
                 <PendingButton className="justify-self-start" disabled={!s.wallet || !operatorToken} onAction={() => s.startSession(s.wallet, operatorToken)}>
                   Start session

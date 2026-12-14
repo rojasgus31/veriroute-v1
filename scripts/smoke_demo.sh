@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "==> [1/3] Running full SolRoute Rust workspace test suite..."
+echo "==> [1/3] Running full SunRoute Rust workspace test suite..."
 cargo test --workspace
 
 echo "==> [2/3] Typechecking all workspace targets (libs, binaries, tests)..."
@@ -16,4 +16,4 @@ MCP_OUTPUT=$(printf '%s\n%s\n%s\n' \
 
 echo "$MCP_OUTPUT" | grep -q '"protocolVersion":"2024-11-05"'
 echo "$MCP_OUTPUT" | grep -q 'seed_openrouter_free'
-echo '==> Smoke verification passed ($0.00 infra cost, all 21 workspace tests + live MCP session green).'
+echo '==> Smoke verification passed ($0.00 infra cost, all 27 workspace tests + live MCP session green).'

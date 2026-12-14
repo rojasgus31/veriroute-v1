@@ -3,6 +3,7 @@ pub mod channel;
 pub mod rpc;
 pub mod settlement;
 pub mod signer;
+pub mod tx_builder;
 
 use app_db::DbError;
 use thiserror::Error;
@@ -16,7 +17,8 @@ pub use rpc::{
     parse_json_parsed_burn_tx, parse_json_parsed_usdc_transfer_tx, JsonRpcSolanaVerifier,
     MockSolanaVerifier, SolanaRpcVerifier, SolanaSettlementConfig, VerifiedBurnEvent,
     VerifiedTransferEvent, DEFAULT_DEVNET_CREDIT_MINT, DEFAULT_DEVNET_TREASURY_USDC_ATA,
-    DEVNET_USDC_MINT, MAINNET_USDC_MINT, SPL_TOKEN_2022_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID,
+    DEFAULT_DEVNET_TREASURY_WALLET, DEVNET_USDC_MINT, MAINNET_USDC_MINT, SPL_TOKEN_2022_PROGRAM_ID,
+    SPL_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID,
 };
 pub use settlement::{
     activate_credit_burn, apply_verified_burn, apply_verified_x402_transfer, build_x402_challenge,
@@ -24,6 +26,10 @@ pub use settlement::{
     X402PaymentChallenge,
 };
 pub use signer::{verify_ed25519_signature, AuthoritySigner, LocalKeypairSigner};
+pub use tx_builder::{
+    build_usdc_topup_wire_tx, decode_pubkey_32, derive_associated_token_address,
+    find_program_address, PreparedUsdcTopupTx, ASSOCIATED_TOKEN_PROGRAM_ID,
+};
 
 #[derive(Debug, Error)]
 pub enum SolanaError {

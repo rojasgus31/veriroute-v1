@@ -5,14 +5,14 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { codeToHtml } from "shiki";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { solrouteInk } from "./code-theme";
+import { sunrouteInk } from "./code-theme";
 
-/** Highlight with the SolRoute theme. Unknown languages fall back to plain text instead of failing. */
+/** Highlight with the SunRoute theme. Unknown languages fall back to plain text instead of failing. */
 async function highlight(code: string, language: string): Promise<string> {
   try {
-    return await codeToHtml(code, { lang: language, theme: solrouteInk });
+    return await codeToHtml(code, { lang: language, theme: sunrouteInk });
   } catch {
-    return codeToHtml(code, { lang: "text", theme: solrouteInk });
+    return codeToHtml(code, { lang: "text", theme: sunrouteInk });
   }
 }
 

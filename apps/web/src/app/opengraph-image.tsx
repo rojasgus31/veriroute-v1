@@ -1,11 +1,12 @@
 import { ImageResponse } from "next/og";
+import { SunRouteLogo } from "@/components/SunRouteLogo";
 
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
-export const alt = "SolRoute: one API for AI models you can check";
+export const alt = "SunRoute: one API for AI models you can check";
 
 export default function OpengraphImage() {
-  const brand = process.env.NEXT_PUBLIC_BRAND_NAME || "SolRoute";
+  const brand = process.env.NEXT_PUBLIC_BRAND_NAME || "SunRoute";
 
   return new ImageResponse(
     (
@@ -21,16 +22,9 @@ export default function OpengraphImage() {
           fontFamily: "sans-serif",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <div
-            style={{
-              width: 22,
-              height: 22,
-              borderRadius: 999,
-              border: "3px solid #00e599",
-            }}
-          />
-          <div style={{ color: "#eef0f5", fontSize: 30, letterSpacing: -0.5 }}>{brand}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <SunRouteLogo size={44} />
+          <div style={{ color: "#eef0f5", fontSize: 32, letterSpacing: -0.5, fontWeight: 600 }}>{brand}</div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column" }}>

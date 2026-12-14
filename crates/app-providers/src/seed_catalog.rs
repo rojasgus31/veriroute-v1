@@ -21,6 +21,7 @@ pub struct SeedProviderSpec {
     pub tls: bool,
     pub host: &'static str,
     pub base_path: &'static str,
+    pub trust_score: i64,
     pub models: Vec<SeedModelSpec>,
 }
 
@@ -34,23 +35,24 @@ impl SeedProviderSpec {
 pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
     vec![
         SeedProviderSpec {
-            id: "seed_solroute_sandbox",
-            name: "SolRoute Devnet Sandbox (Instant Demo — No Key Needed)",
+            id: "seed_sunroute_sandbox",
+            name: "SunRoute Devnet Sandbox (Instant Demo — No Key Needed)",
             tls: true,
-            host: "sandbox.solroute.internal",
+            host: "sandbox.sunroute.internal",
             base_path: "/v1",
+            trust_score: 99,
             models: vec![
                 SeedModelSpec {
-                    model_slug: "solroute-demo-free",
-                    upstream_model_id: "solroute-sandbox-v1-free",
+                    model_slug: "sunroute-demo-free",
+                    upstream_model_id: "sunroute-sandbox-v1-free",
                     price_micros_per_million: 0,
                     avg_latency_ms: 18,
                     supports_zero_retention: true,
                     is_free_demo: true,
                 },
                 SeedModelSpec {
-                    model_slug: "solroute-demo-paid",
-                    upstream_model_id: "solroute-sandbox-v1-paid",
+                    model_slug: "sunroute-demo-paid",
+                    upstream_model_id: "sunroute-sandbox-v1-paid",
                     price_micros_per_million: 50_000_000, // 1,000 tokens = $0.05 + 3% fee = $0.0515
                     avg_latency_ms: 22,
                     supports_zero_retention: true,
@@ -64,6 +66,7 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "generativelanguage.googleapis.com",
             base_path: "/v1beta/openai",
+            trust_score: 98,
             models: vec![SeedModelSpec {
                 model_slug: "gemini-2.5-flash",
                 upstream_model_id: "gemini-2.5-flash",
@@ -79,6 +82,7 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "api.groq.com",
             base_path: "/openai/v1",
+            trust_score: 97,
             models: vec![
                 SeedModelSpec {
                     model_slug: "gpt-oss-120b",
@@ -104,6 +108,7 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             tls: true,
             host: "openrouter.ai",
             base_path: "/api/v1",
+            trust_score: 94,
             models: vec![
                 SeedModelSpec {
                     model_slug: "deepseek-r1",
@@ -134,6 +139,101 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
     ]
 }
 
+pub fn mainnet_paid_catalog() -> Vec<SeedProviderSpec> {
+    vec![
+        SeedProviderSpec {
+            id: "seed_alibaba_dashscope",
+            name: "Alibaba Cloud DashScope (Solana Payment Channels)",
+            tls: true,
+            host: "dashscope-intl.aliyuncs.com",
+            base_path: "/compatible-mode/v1",
+            trust_score: 95,
+            models: vec![
+                SeedModelSpec {
+                    model_slug: "qwen-2.5-coder-32b",
+                    upstream_model_id: "qwen2.5-coder-32b-instruct",
+                    price_micros_per_million: 180_000,
+                    avg_latency_ms: 190,
+                    supports_zero_retention: true,
+                    is_free_demo: false,
+                },
+                SeedModelSpec {
+                    model_slug: "deepseek-r1",
+                    upstream_model_id: "deepseek-r1",
+                    price_micros_per_million: 550_000,
+                    avg_latency_ms: 280,
+                    supports_zero_retention: true,
+                    is_free_demo: false,
+                },
+            ],
+        },
+        SeedProviderSpec {
+            id: "seed_together",
+            name: "Together AI",
+            tls: true,
+            host: "api.together.xyz",
+            base_path: "/v1",
+            trust_score: 96,
+            models: vec![SeedModelSpec {
+                model_slug: "llama-3.3-70b",
+                upstream_model_id: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                price_micros_per_million: 880_000,
+                avg_latency_ms: 175,
+                supports_zero_retention: true,
+                is_free_demo: false,
+            }],
+        },
+        SeedProviderSpec {
+            id: "seed_deepinfra",
+            name: "DeepInfra",
+            tls: true,
+            host: "api.deepinfra.com",
+            base_path: "/v1/openai",
+            trust_score: 95,
+            models: vec![SeedModelSpec {
+                model_slug: "deepseek-r1",
+                upstream_model_id: "deepseek-ai/DeepSeek-R1",
+                price_micros_per_million: 500_000,
+                avg_latency_ms: 240,
+                supports_zero_retention: true,
+                is_free_demo: false,
+            }],
+        },
+        SeedProviderSpec {
+            id: "seed_fireworks",
+            name: "Fireworks AI",
+            tls: true,
+            host: "api.fireworks.ai",
+            base_path: "/inference/v1",
+            trust_score: 97,
+            models: vec![SeedModelSpec {
+                model_slug: "llama-3.3-70b",
+                upstream_model_id: "accounts/fireworks/models/llama-v3p3-70b-instruct",
+                price_micros_per_million: 900_000,
+                avg_latency_ms: 130,
+                supports_zero_retention: true,
+                is_free_demo: false,
+            }],
+        },
+        SeedProviderSpec {
+            id: "seed_venice",
+            name: "Venice Zero-Retention Inference",
+            tls: true,
+            host: "api.venice.ai",
+            base_path: "/api/v1",
+            trust_score: 96,
+            models: vec![SeedModelSpec {
+                model_slug: "llama-3.3-70b",
+                upstream_model_id: "llama-3.3-70b",
+                price_micros_per_million: 700_000,
+                avg_latency_ms: 210,
+                supports_zero_retention: true,
+                is_free_demo: false,
+            }],
+        },
+    ]
+}
+
 pub fn seed_database(db: &Database, cfg: &BrandConfig) -> Result<usize, ProviderError> {
     // Live mode starts empty: operators register their own providers.
     if !cfg.free_tier_demo_mode {
@@ -158,7 +258,7 @@ pub fn seed_database(db: &Database, cfg: &BrandConfig) -> Result<usize, Provider
                 endpoint_url: spec.endpoint_url(),
                 payout_wallet: None,
                 model_creator_wallet: None,
-                trust_score: crate::registry::INITIAL_EXTERNAL_TRUST_SCORE,
+                trust_score: spec.trust_score,
                 canary_breached: false,
                 is_seeded: true,
                 created_at: now_ts,

@@ -5,21 +5,28 @@ use sha2::{Digest, Sha256};
 
 use crate::GatewayError;
 
+/// Default open-source model creator royalty share: 5% (500 bps) of upstream compute spend
+/// when a provider route has an attributed `model_creator_wallet`.
+pub const MODEL_CREATOR_ROYALTY_BPS: u16 = 500;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettlementOutcome {
     pub reservation_id: String,
     pub charged_micros: i64,
     pub refunded_micros: i64,
     pub points_awarded: i64,
+    pub provider_payout_micros: i64,
+    pub creator_royalty_micros: i64,
+    pub protocol_fee_micros: i64,
 }
 
-pub(crate) struct ImmediateTx<'a> {
+struct ImmediateTx<'a> {
     conn: &'a rusqlite::Connection,
     committed: bool,
 }
 
 impl<'a> ImmediateTx<'a> {
-    pub(crate) fn begin(conn: &'a rusqlite::Connection) -> Result<Self, GatewayError> {
+    fn begin(conn: &'a rusqlite::Connection) -> Result<Self, GatewayError> {
         conn.execute_batch("BEGIN IMMEDIATE")?;
         Ok(Self {
             conn,
@@ -27,7 +34,7 @@ impl<'a> ImmediateTx<'a> {
         })
     }
 
-    pub(crate) fn commit(mut self) -> Result<(), GatewayError> {
+    fn commit(mut self) -> Result<(), GatewayError> {
         self.conn.execute_batch("COMMIT")?;
         self.committed = true;
         Ok(())
@@ -134,33 +141,27 @@ pub fn reserve_credit(
     Ok(row)
 }
 
-/// Share of the provider price paid to the model creator when the provider lists one.
-// shortcut: one global rate, move to a per-listing field when creators set their own terms.
-pub const CREATOR_ROYALTY_BPS: i64 = 500;
-
-/// How one settled charge divides. The three parts always add up to the charge.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RevenueSplit {
-    pub provider_micros: i64,
-    pub creator_micros: i64,
-    pub protocol_micros: i64,
-}
-
-/// The provider and creator are paid from the upstream price; the protocol keeps the
-/// routing fee plus any rounding, and absorbs a charge capped by the reservation.
-pub fn split_charge(charged_micros: i64, upstream_micros: i64, has_creator: bool) -> RevenueSplit {
-    let charged = charged_micros.max(0);
-    let upstream_part = upstream_micros.clamp(0, charged);
-    let creator = if has_creator {
-        ((upstream_part as i128 * CREATOR_ROYALTY_BPS as i128) / 10_000) as i64
-    } else {
-        0
-    };
-    RevenueSplit {
-        provider_micros: upstream_part - creator,
-        creator_micros: creator,
-        protocol_micros: charged - upstream_part,
+fn credit_wallet_in_tx(
+    conn: &rusqlite::Connection,
+    wallet: &str,
+    role: &str,
+    delta_micros: i64,
+    now_ts: i64,
+) -> Result<(), rusqlite::Error> {
+    let trimmed = wallet.trim();
+    if trimmed.is_empty() || delta_micros <= 0 {
+        return Ok(());
     }
+    conn.execute(
+        "INSERT INTO wallet_earnings (wallet, role, earned_micros, settled_requests, updated_at)
+         VALUES (?1, ?2, ?3, 1, ?4)
+         ON CONFLICT(wallet, role) DO UPDATE SET
+             earned_micros = wallet_earnings.earned_micros + excluded.earned_micros,
+             settled_requests = wallet_earnings.settled_requests + 1,
+             updated_at = excluded.updated_at",
+        params![trimmed, role, delta_micros, now_ts],
+    )?;
+    Ok(())
 }
 
 pub fn settle_reservation(
@@ -170,16 +171,24 @@ pub fn settle_reservation(
     fee_bps: u16,
     now_ts: i64,
 ) -> Result<SettlementOutcome, GatewayError> {
-    settle_with_split(db, reservation_id, None, actual_upstream_micros, fee_bps, now_ts)
+    settle_reservation_for_provider(
+        db,
+        reservation_id,
+        actual_upstream_micros,
+        fee_bps,
+        None,
+        None,
+        now_ts,
+    )
 }
 
-/// Settles like [`settle_reservation`] and, in the same transaction, records who earned the charge.
-pub fn settle_with_split(
+pub fn settle_reservation_for_provider(
     db: &Database,
     reservation_id: &str,
-    provider_id: Option<&str>,
     actual_upstream_micros: i64,
     fee_bps: u16,
+    provider_id: Option<&str>,
+    treasury_wallet: Option<&str>,
     now_ts: i64,
 ) -> Result<SettlementOutcome, GatewayError> {
     if actual_upstream_micros < 0 {
@@ -208,20 +217,74 @@ pub fn settle_with_split(
         return Err(GatewayError::AlreadySettled(reservation_id.to_string()));
     }
 
-    let (charged_micros, refunded_micros, final_status, points_awarded) =
-        if actual_upstream_micros == 0 {
-            (0, reserved_micros, ReservationStatus::Refunded, 0)
+    let (
+        charged_micros,
+        refunded_micros,
+        final_status,
+        points_awarded,
+        provider_payout_micros,
+        creator_royalty_micros,
+        protocol_fee_micros,
+    ) = if actual_upstream_micros == 0 {
+        (0, reserved_micros, ReservationStatus::Refunded, 0, 0, 0, 0)
+    } else {
+        let gross = apply_routing_fee_micros(actual_upstream_micros, fee_bps);
+        let charged = gross.min(reserved_micros);
+        let refunded = reserved_micros - charged;
+        let points = if charged > 0 {
+            (charged / 10_000).max(1)
         } else {
-            let gross = apply_routing_fee_micros(actual_upstream_micros, fee_bps);
-            let charged = gross.min(reserved_micros);
-            let refunded = reserved_micros - charged;
-            let points = if charged > 0 {
-                (charged / 10_000).max(1)
-            } else {
-                0
-            };
-            (charged, refunded, ReservationStatus::Settled, points)
+            0
         };
+
+        let effective_upstream = actual_upstream_micros.min(charged);
+        let proto_fee = (charged - effective_upstream).max(0);
+
+        let (payout_wallet, creator_wallet): (Option<String>, Option<String>) =
+            if let Some(pid) = provider_id {
+                conn.query_row(
+                    "SELECT payout_wallet, model_creator_wallet FROM providers WHERE id = ?1",
+                    params![pid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .unwrap_or((None, None))
+            } else {
+                (None, None)
+            };
+
+        let has_creator = creator_wallet
+            .as_deref()
+            .map(|w| !w.trim().is_empty())
+            .unwrap_or(false);
+
+        let creator_cut = if has_creator && effective_upstream > 0 {
+            (((effective_upstream as i128) * (MODEL_CREATOR_ROYALTY_BPS as i128)) / 10_000) as i64
+        } else {
+            0
+        };
+        let provider_cut = effective_upstream - creator_cut;
+
+        if let Some(ref pw) = payout_wallet {
+            credit_wallet_in_tx(conn, pw, "gpu_provider", provider_cut, now_ts)?;
+        }
+        if let Some(ref cw) = creator_wallet {
+            credit_wallet_in_tx(conn, cw, "model_creator", creator_cut, now_ts)?;
+        }
+        if let Some(tw) = treasury_wallet {
+            credit_wallet_in_tx(conn, tw, "protocol_treasury", proto_fee, now_ts)?;
+        }
+
+        (
+            charged,
+            refunded,
+            ReservationStatus::Settled,
+            points,
+            provider_cut,
+            creator_cut,
+            proto_fee,
+        )
+    };
 
     if refunded_micros > 0 {
         conn.execute(
@@ -266,26 +329,6 @@ pub fn settle_with_split(
         )?;
     }
 
-    if let (Some(provider_id), true) = (provider_id, charged_micros > 0) {
-        let (provider_wallet, creator_wallet): (Option<String>, Option<String>) = conn.query_row(
-            "SELECT payout_wallet, model_creator_wallet FROM providers WHERE id = ?1",
-            params![provider_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        let split = split_charge(charged_micros, actual_upstream_micros, creator_wallet.is_some());
-        conn.execute(
-            "INSERT INTO revenue_splits (
-                reservation_id, provider_id, provider_wallet, provider_micros,
-                creator_wallet, creator_micros, protocol_micros, charged_micros, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                reservation_id, provider_id, provider_wallet, split.provider_micros,
-                creator_wallet, split.creator_micros, split.protocol_micros,
-                charged_micros, now_ts,
-            ],
-        )?;
-    }
-
     tx.commit()?;
 
     Ok(SettlementOutcome {
@@ -293,30 +336,8 @@ pub fn settle_with_split(
         charged_micros,
         refunded_micros,
         points_awarded,
+        provider_payout_micros,
+        creator_royalty_micros,
+        protocol_fee_micros,
     })
-}
-
-#[cfg(test)]
-mod split_tests {
-    use super::*;
-
-    #[test]
-    fn split_always_adds_up_to_the_charge() {
-        for charged in [0, 1, 7, 999, 103_000, 1_000_003] {
-            for upstream in [0, 1, 5, 100_000, 2_000_000] {
-                for creator in [false, true] {
-                    let s = split_charge(charged, upstream, creator);
-                    assert_eq!(s.provider_micros + s.creator_micros + s.protocol_micros, charged);
-                    assert!(s.provider_micros >= 0 && s.creator_micros >= 0 && s.protocol_micros >= 0);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn creator_royalty_comes_out_of_the_provider_price() {
-        let s = split_charge(103_000, 100_000, true);
-        assert_eq!(s, RevenueSplit { provider_micros: 95_000, creator_micros: 5_000, protocol_micros: 3_000 });
-        assert_eq!(split_charge(103_000, 100_000, false).creator_micros, 0);
-    }
 }

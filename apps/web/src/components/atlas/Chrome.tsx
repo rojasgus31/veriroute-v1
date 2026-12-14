@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { SunRouteLogo } from "@/components/SunRouteLogo";
 
 const links = [
   { id: "how-it-works", label: "How it works" },
@@ -11,13 +12,10 @@ const links = [
 ];
 
 const Wordmark = () => (
-  <a href="#top" aria-label="SolRoute, back to the map" className="flex items-center gap-2.5 text-[var(--ink-text)]">
-    <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-      <circle cx="11" cy="11" r="8" stroke="var(--ink-accent)" strokeWidth="2.5" />
-      <circle cx="11" cy="3" r="2.8" fill="var(--ink-text)" />
-    </svg>
+  <a href="#top" aria-label="SunRoute, back to the map" className="flex items-center gap-2.5 text-[var(--ink-text)]">
+    <SunRouteLogo size={26} />
     <span className="atlas-display text-[30px] leading-none">
-      <span className="font-sans text-[22px] font-semibold tracking-[-0.03em]">Sol</span>
+      <span className="font-sans text-[22px] font-semibold tracking-[-0.03em]">Sun</span>
       <em>Route</em>
     </span>
   </a>

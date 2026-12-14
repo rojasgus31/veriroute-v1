@@ -1,5 +1,5 @@
 /**
- * SolRoute code theme for Shiki. Every colour is a CSS variable defined in globals.css
+ * SunRoute code theme for Shiki. Every colour is a CSS variable defined in globals.css
  * (--code-*), so the code blocks follow the site palette: the accent for strings, cyan for
  * keywords, amber for numbers, and the ink ramp for everything quiet.
  */
@@ -7,8 +7,8 @@ import type { ThemeRegistration } from "shiki";
 
 const v = (name: string) => `var(--code-${name})`;
 
-export const solrouteInk: ThemeRegistration = {
-  name: "solroute-ink",
+export const sunrouteInk: ThemeRegistration = {
+  name: "sunroute-ink",
   type: "dark",
   bg: v("bg"),
   fg: v("text"),
