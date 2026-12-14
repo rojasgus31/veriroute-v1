@@ -23,10 +23,10 @@ const NAV: { id: View; label: string; icon: LucideIcon }[] = [
 ];
 
 function KeyDialog({
-  s, open, onOpenChange, target, operatorToken, setOperatorToken,
+  s, open, onOpenChange, target, operatorToken, setOperatorToken, onAddProvider,
 }: {
   s: StudioState; open: boolean; onOpenChange: (o: boolean) => void; target: Provider | null;
-  operatorToken: string; setOperatorToken: (v: string) => void;
+  operatorToken: string; setOperatorToken: (v: string) => void; onAddProvider: () => void;
 }) {
   const [pid, setPid] = useState("");
   const [secret, setSecret] = useState("");
@@ -37,7 +37,13 @@ function KeyDialog({
   const chosen = options.find((p) => p.provider_id === pid) ?? (target?.provider_id === pid ? target : null);
 
   useEffect(() => {
-    if (open) { setPid(target?.provider_id ?? ""); setSecret(""); setError(""); }
+    if (open) {
+      // One provider needs no choosing.
+      setPid(target?.provider_id ?? (options.length === 1 ? options[0].provider_id : ""));
+      setSecret("");
+      setError("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, target]);
 
   async function save(clear: boolean) {
@@ -62,6 +68,12 @@ function KeyDialog({
           <DialogTitle>Provider API key</DialogTitle>
           <DialogDescription>Kept in gateway memory only. Sent only to the provider you choose.</DialogDescription>
         </DialogHeader>
+        {options.length === 0 && !target ? (
+          <div className="grid gap-3 text-sm">
+            <p className="m-0 text-muted-foreground">No providers are registered yet. Add one first, then come back to give it a key.</p>
+            <Button className={TAP} onClick={() => { onOpenChange(false); onAddProvider(); }}>Add a provider</Button>
+          </div>
+        ) : (
         <div className="grid gap-4">
           <div className="grid gap-1.5">
             <Label htmlFor="kp">Provider</Label>
@@ -74,6 +86,7 @@ function KeyDialog({
           <div className="grid gap-1.5">
             <Label htmlFor="ko">Operator token</Label>
             <Input id="ko" className="h-11 sm:h-9" type="password" autoComplete="off" value={operatorToken} onChange={(e) => setOperatorToken(e.target.value)} />
+            <p className="m-0 text-xs text-muted-foreground">The password you set for this gateway, <span className="font-mono">SOLROUTE_OPERATOR_TOKEN</span> in the <span className="font-mono">.env</span> file. It keeps anyone else from changing keys.</p>
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="ks">Provider API key</Label>
@@ -81,7 +94,8 @@ function KeyDialog({
           </div>
           {error && <p role="alert" className="m-0 text-sm text-destructive">{error}</p>}
         </div>
-        <DialogFooter>
+        )}
+        <DialogFooter className={options.length === 0 && !target ? "hidden" : undefined}>
           <Button variant="outline" className={TAP} disabled={!!busy} onClick={() => void save(true)}>
             {busy === "clear" && <Spinner />}Clear key
           </Button>
@@ -225,7 +239,7 @@ export function Studio() {
         )}
       </main>
 
-      <KeyDialog s={s} open={keyOpen} onOpenChange={setKeyOpen} target={keyTarget} operatorToken={operatorToken} setOperatorToken={setOperatorToken} />
+      <KeyDialog s={s} open={keyOpen} onOpenChange={setKeyOpen} target={keyTarget} operatorToken={operatorToken} setOperatorToken={setOperatorToken} onAddProvider={() => go("providers")} />
     </div>
   );
 }

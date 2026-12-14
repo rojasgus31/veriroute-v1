@@ -55,9 +55,10 @@
 }
 
 /*
- * Landing surface. Values are DESIGN.md's committed tokens, scoped to .landing so the
- * /studio and /dashboard surfaces keep the palette they already ship.
+ * Surface tokens from DESIGN.md. They live on :root because dialogs, sheets and select
+ * menus render in a portal outside .landing and would otherwise have no colors at all.
  */
+:root,
 .landing {
   --ink-canvas: #07080d;
   --ink-page: #0b0d14;

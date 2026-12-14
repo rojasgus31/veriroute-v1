@@ -8,8 +8,26 @@ use app_providers::{free_demo_catalog, seed_database};
 use rusqlite::params;
 use tokio::net::TcpListener;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// Loads `KEY=value` lines from `.env` into the process, without overriding real environment variables.
+fn load_dotenv() {
+    let Ok(text) = std::fs::read_to_string(".env") else { return };
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        if let Some((key, value)) = line.split_once('=') {
+            let key = key.trim();
+            if std::env::var_os(key).is_none() {
+                std::env::set_var(key, value.trim().trim_matches('"'));
+            }
+        }
+    }
+}
+
+// Env is loaded before the runtime starts so no thread can read it while it is written.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    load_dotenv();
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run())
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let brand = get_brand_config();
     let default_db = if brand.free_tier_demo_mode { "solroute.db" } else { "live.db" };
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| default_db.to_string());

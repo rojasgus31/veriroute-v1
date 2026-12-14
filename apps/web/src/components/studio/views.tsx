@@ -475,6 +475,7 @@ export function AccountView({
               <>
                 <Field id="t" label="Operator token">
                   <Input id="t" type="password" autoComplete="off" className="h-11 sm:h-9" value={operatorToken} onChange={(e) => setOperatorToken(e.target.value)} />
+                  <p className="m-0 text-xs text-muted-foreground">The password you set for this gateway, <span className="font-mono">SOLROUTE_OPERATOR_TOKEN</span> in the <span className="font-mono">.env</span> file. Only the operator can start sessions and change provider keys.</p>
                 </Field>
                 <PendingButton className="justify-self-start" disabled={!s.wallet || !operatorToken} onAction={() => s.startSession(s.wallet, operatorToken)}>
                   Start session
