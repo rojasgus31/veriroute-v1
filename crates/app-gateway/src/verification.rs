@@ -52,6 +52,31 @@ fn now_unix_ts() -> i64 {
         .unwrap_or(0)
 }
 
+/// Says why a provider refused a request. Only 401 and 403 point at the key; otherwise the
+/// provider's own reason (first 200 characters of its reply) is shown, e.g. an unknown model ID.
+pub(crate) fn describe_upstream_failure(
+    provider_name: &str,
+    status: axum::http::StatusCode,
+    payload: &UpstreamPayload,
+) -> String {
+    if status == axum::http::StatusCode::UNAUTHORIZED || status == axum::http::StatusCode::FORBIDDEN {
+        return format!(
+            "{provider_name} rejected the API key (HTTP {}), or none is saved. Open Provider keys in the Studio and save a valid key for it.",
+            status.as_u16()
+        );
+    }
+    let reason = match payload {
+        UpstreamPayload::Bytes(bytes) => String::from_utf8_lossy(bytes).split_whitespace().collect::<Vec<_>>().join(" "),
+        UpstreamPayload::Stream(_) => String::new(),
+    };
+    let reason: String = reason.chars().take(200).collect();
+    if reason.is_empty() {
+        format!("{provider_name} returned HTTP {}", status.as_u16())
+    } else {
+        format!("{provider_name} returned HTTP {}: {reason}", status.as_u16())
+    }
+}
+
 pub fn evaluate_fingerprint_output(content: &str) -> bool {
     let trimmed = content.trim();
     if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
@@ -183,14 +208,12 @@ pub async fn execute_provider_audit(
 
     let fingerprint_passed = match upstream_res {
         Ok(resp) if !resp.status.is_success() => {
-            let status_code = resp.status.as_u16();
+            let message = describe_upstream_failure(&provider_name, resp.status, &resp.payload);
             let db = state.db_mutex().lock().await;
             let _ = db
                 .connection()
                 .execute("DELETE FROM canary_runs WHERE id = ?1", params![audit_id]);
-            return Err(GatewayError::InvalidRequest(format!(
-                "{provider_name} returned HTTP {status_code}: it rejected the API key, or none is saved. Open Provider keys in the Studio and save a valid key for it."
-            )));
+            return Err(GatewayError::InvalidRequest(message));
         }
         Err(net_err) => {
             let db = state.db_mutex().lock().await;

@@ -1388,16 +1388,15 @@ async fn chat_completions_handler(
         if upstream_status.is_server_error() || upstream_status == StatusCode::REQUEST_TIMEOUT {
             let _ = record_evidence(&db, note(EvidenceKind::RequestError), now_unix_ts());
         }
+        let message = crate::verification::describe_upstream_failure(
+            &route.provider_name,
+            upstream_status,
+            &upstream_resp.payload,
+        );
         if our_fault {
-            return Err(GatewayError::InvalidRequest(format!(
-                "{} rejected the API key (or none is saved). Open Provider keys in the Studio and save a valid key for it.",
-                route.provider_name
-            )));
+            return Err(GatewayError::InvalidRequest(message));
         }
-        return Err(GatewayError::UpstreamFailure(format!(
-            "provider {} returned status {upstream_status}",
-            route.provider_id
-        )));
+        return Err(GatewayError::UpstreamFailure(message));
     }
 
     {

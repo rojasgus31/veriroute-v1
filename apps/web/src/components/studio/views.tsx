@@ -249,8 +249,9 @@ function AddProvider({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) 
           <Field id="e" label="API base URL (HTTPS)"><Input id="e" required type="url" className="h-11 sm:h-9" value={f.endpoint_url} onChange={set("endpoint_url")} placeholder="https://api.openai.com/v1" /></Field>
           <Field id="w" label="Payout wallet (Solana)"><Input id="w" required value={wallet} onChange={set("payout_wallet")} className="h-11 font-mono sm:h-9" /></Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="s" label="Model name in SolRoute"><Input id="s" required className="h-11 sm:h-9" value={f.model_slug} onChange={set("model_slug")} /></Field>
-            <Field id="u" label="Provider's model ID"><Input id="u" className="h-11 sm:h-9" value={f.upstream_model_id} onChange={set("upstream_model_id")} placeholder="Same as left if empty" /></Field>
+            <Field id="s" label="Model name in SolRoute"><Input id="s" required className="h-11 sm:h-9" value={f.model_slug} onChange={set("model_slug")} placeholder="gemma-26b-free" /></Field>
+            <Field id="u" label="Provider's exact model ID"><Input id="u" className="h-11 sm:h-9" value={f.upstream_model_id} onChange={set("upstream_model_id")} placeholder="google/gemma-4-26b-a4b-it:free" />
+              <p className="m-0 text-xs text-muted-foreground">Copy it from the provider's model list. It is not the provider's name.</p></Field>
           </div>
           <Field id="p" label="Price per million tokens" hint="In micro-USD. 0 means free.">
             <Input id="p" type="number" min={0} required inputMode="numeric" className="h-11 tabular-nums sm:h-9" value={f.price} onChange={set("price")} />

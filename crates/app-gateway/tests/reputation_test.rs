@@ -355,3 +355,30 @@ async fn a_registered_provider_without_a_key_is_not_ready() {
     let models = get_json(&router, "/v1/models").await;
     assert_eq!(models["data"][0]["ready"], false);
 }
+
+fn failing_upstream(status: StatusCode, body: &'static str) -> Router {
+    Router::new().route("/v1/chat/completions", post(move || async move { (status, body) }))
+}
+
+async fn audit_error(upstream: Router) -> String {
+    let db = Database::open_in_memory().unwrap();
+    provider(&db, "p1");
+    model(&db, "p1");
+    let (_state, router) = state_with(db, upstream);
+    let res = dispatch_request(&router, audit_request()).await;
+    assert!(res.status().is_client_error(), "{}", res.status());
+    String::from_utf8(to_bytes(res.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn a_bad_model_id_shows_the_providers_reason_not_a_key_hint() {
+    let msg = audit_error(failing_upstream(StatusCode::BAD_REQUEST, r#"{"error":{"message":"OpenRouter is not a valid model ID"}}"#)).await;
+    assert!(msg.contains("HTTP 400") && msg.contains("not a valid model ID"), "{msg}");
+    assert!(!msg.contains("API key"), "{msg}");
+}
+
+#[tokio::test]
+async fn a_rejected_key_still_says_so() {
+    let msg = audit_error(failing_upstream(StatusCode::UNAUTHORIZED, "no auth")).await;
+    assert!(msg.contains("API key"), "{msg}");
+}
