@@ -343,3 +343,15 @@ fn recompute_all_replaces_hand_set_scores_with_computed_ones() {
     app_gateway::reputation::recompute_all(&db, 1000).unwrap();
     assert_eq!(stored(&db, "legacy").0, 50);
 }
+
+#[tokio::test]
+async fn a_registered_provider_without_a_key_is_not_ready() {
+    let db = Database::open_in_memory().unwrap();
+    provider(&db, "nokey");
+    model(&db, "nokey");
+    let (_state, router) = state_with(db, Router::new());
+    let lb = get_json(&router, "/v1/providers/leaderboard").await;
+    assert_eq!(lb["providers"][0]["ready"], false);
+    let models = get_json(&router, "/v1/models").await;
+    assert_eq!(models["data"][0]["ready"], false);
+}

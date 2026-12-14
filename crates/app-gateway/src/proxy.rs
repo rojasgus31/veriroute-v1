@@ -538,11 +538,9 @@ impl AppState {
         guard.get(&(provider_id.to_owned(), endpoint.to_owned())).cloned()
     }
 
-    fn is_provider_ready(&self, provider_id: &str, endpoint: &str, is_seeded: bool) -> bool {
-        if provider_id == "seed_solroute_sandbox" || !is_seeded {
-            return true;
-        }
-        self.resolve_operator_key(provider_id, endpoint).is_some()
+    // shortcut: every upstream needs a key held here; providers that run their own credentials come with the open-listing work.
+    fn is_provider_ready(&self, provider_id: &str, endpoint: &str, _is_seeded: bool) -> bool {
+        provider_id == "seed_solroute_sandbox" || self.resolve_operator_key(provider_id, endpoint).is_some()
     }
 
     fn set_operator_key(&self, provider_id: &str, endpoint: &str, value: &str) {
@@ -1392,7 +1390,7 @@ async fn chat_completions_handler(
         }
         if our_fault {
             return Err(GatewayError::InvalidRequest(format!(
-                "{} needs its free API key connected first. Click 'Add Live AI Keys' at the top right (or pick 'solroute-demo-free' in the model dropdown to chat immediately with zero keys!).",
+                "{} rejected the API key (or none is saved). Open Provider keys in the Studio and save a valid key for it.",
                 route.provider_name
             )));
         }

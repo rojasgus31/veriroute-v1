@@ -189,7 +189,7 @@ pub async fn execute_provider_audit(
                 .connection()
                 .execute("DELETE FROM canary_runs WHERE id = ?1", params![audit_id]);
             return Err(GatewayError::InvalidRequest(format!(
-                "{provider_name} returned HTTP {status_code} (missing or invalid operator API key). Click '+ Add Live AI Keys' at the top right to paste your key, or test 'SolRoute Devnet Sandbox' right now with zero keys!"
+                "{provider_name} returned HTTP {status_code}: it rejected the API key, or none is saved. Open Provider keys in the Studio and save a valid key for it."
             )));
         }
         Err(net_err) => {
