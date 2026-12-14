@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sunroute-solana-llm"
+version = "0.1.0"
+description = "SunRoute Multi-LoRA Solana LLMs (solana-alpha-9b & solana-coder-9b) evaluation, dataset synthesis, and Apple Silicon MLX / Unsloth QLoRA harness."
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "pydantic>=2.7.0",
+    "huggingface_hub>=0.26.0",
+    "datasets>=3.0.0",
+]
+
+[project.optional-dependencies]
+apple-silicon = [
+    "mlx>=0.21.0",
+    "mlx-lm>=0.20.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
