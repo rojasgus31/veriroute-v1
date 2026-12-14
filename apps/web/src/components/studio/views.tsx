@@ -426,7 +426,7 @@ export function AccountView({
               )}
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              <PendingButton variant={s.wallet ? "outline" : "default"} onAction={() => s.connectWallet("phantom")}>
+              <PendingButton variant={s.wallet || !env.phantom ? "outline" : "default"} onAction={() => s.connectWallet("phantom")}>
                 {env.phantom ? "Connect Phantom" : "Phantom not found"}
               </PendingButton>
               <PendingButton variant="outline" onAction={() => s.connectWallet("solflare")}>
