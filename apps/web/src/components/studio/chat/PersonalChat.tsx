@@ -12,7 +12,7 @@ import {
   PRIVACY_SETTING, fetchModels, openRouterRequest, routeBadge,
   type IssuedReceipt, type OpenRouterModel, type ReplyDetails,
 } from "../openRouterApi";
-import { loadOpenRouterKey } from "../openRouterKeyStore";
+import { forgetOpenRouterKey, loadOpenRouterKey } from "../openRouterKeyStore";
 import type { ChatItem, WalletAction } from "../useStudio";
 import { ChatSurface } from "./ChatView";
 
@@ -60,7 +60,13 @@ export function PersonalChat({
     } catch (e) {
       setModels(null);
       onConnection(null);
-      setError(e instanceof Error ? e.message : "Could not load models");
+      const message = e instanceof Error ? e.message : "Could not load models";
+      setError(message);
+      // A key OpenRouter rejects will fail every model; forget it so the connect prompt returns.
+      if (message.includes("rejected this API key")) {
+        await forgetOpenRouterKey().catch(() => undefined);
+        setKey("");
+      }
     } finally {
       setLoading(false);
     }

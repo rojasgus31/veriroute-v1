@@ -31,7 +31,13 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onChat }: 
         const free = models.filter((m) => m.status === "free").length;
         if (active) { setCount(free); onConnection(free); }
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "Could not restore the OpenRouter connection");
+        if (!active) return;
+        const message = err instanceof Error ? err.message : "Could not restore the OpenRouter connection";
+        setError(message);
+        if (message.includes("rejected this API key")) {
+          await forgetOpenRouterKey().catch(() => undefined);
+          if (active) setKey("");
+        }
       } finally {
         if (active) setBusy(null);
       }
