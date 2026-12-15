@@ -381,3 +381,80 @@ async fn operator_token_is_required_when_set() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+fn empty_gateway(router: Router) -> (Arc<AppState>, Router) {
+    let brand = get_brand_config_from_map(&HashMap::new());
+    let db = Database::open_in_memory().unwrap();
+    let state = Arc::new(AppState::with_mock_upstream(brand, db, router));
+    let app = build_router(state.clone());
+    (state, app)
+}
+
+#[tokio::test]
+async fn connect_registers_openrouter_when_the_seeded_provider_is_absent() {
+    let (state, app) = empty_gateway(upstream(
+        "/api/v1",
+        json!({"data": [{"id": "a/free:free"}, {"id": "b/free:free"}]}),
+        Default::default(),
+    ));
+    let (status, body) = post(
+        &app,
+        "/v1/providers/connect",
+        json!({"provider": "openrouter", "api_key": KEY, "models": ["a/free:free"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["provider_id"], "seed_openrouter_free");
+    assert_eq!(
+        (v["added"].as_i64(), v["skipped"].as_i64()),
+        (Some(1), Some(0))
+    );
+    assert_eq!(model_count(&state, "seed_openrouter_free").await, 1);
+    assert_eq!(
+        state
+            .resolve_operator_key("seed_openrouter_free")
+            .as_deref(),
+        Some(KEY)
+    );
+
+    let (status, body) = post(
+        &app,
+        "/v1/providers/connect",
+        json!({"provider": "openrouter", "api_key": KEY, "models": ["a/free:free", "b/free:free"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        (v["added"].as_i64(), v["skipped"].as_i64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(model_count(&state, "seed_openrouter_free").await, 2);
+}
+
+#[tokio::test]
+async fn connect_registers_groq_when_the_seeded_provider_is_absent() {
+    let (state, app) = empty_gateway(upstream(
+        "/openai/v1",
+        json!({"data": [{"id": "llama-x"}]}),
+        Default::default(),
+    ));
+    for expected_added in [1, 0] {
+        let (status, body) = post(
+            &app,
+            "/v1/providers/connect",
+            json!({"provider": "groq", "api_key": KEY, "models": ["llama-x"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["added"], expected_added);
+        assert_eq!(v["skipped"], 1 - expected_added);
+        assert_eq!(model_count(&state, "seed_groq_free").await, 1);
+    }
+    assert_eq!(
+        state.resolve_operator_key("seed_groq_free").as_deref(),
+        Some(KEY)
+    );
+}

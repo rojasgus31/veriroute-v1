@@ -301,11 +301,9 @@ pub(crate) async fn connect(
                 .filter(|m| !present.contains(&m.upstream_model_id))
                 .collect();
             add_models_to_provider(&db, preset.provider_id, &fresh)?
-        } else if preset.seeded {
-            return Err(invalid(
-                "This provider is not set up on this gateway; restart it in demo mode.",
-            ));
         } else {
+            // Absent row: a non-seeded preset (OpenAI), or a seeded one in live mode where the
+            // demo catalog was never inserted. Register it from the preset.
             let payout_wallet = req
                 .wallet
                 .as_deref()
