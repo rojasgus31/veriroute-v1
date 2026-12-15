@@ -169,7 +169,7 @@ export function buildTiles(providers: ProviderRow[]): Tile[] {
     ["headline", [-648, -196, 590, 392], [-171, -340, 342, 456], <Headline key="h" />],
     ["router", [-34, -196, 676, 392], [-171, 138, 342, 250], <Router key="r" />],
     ["model", [-500, -430, 300, 208], [-171, 410, 342, 180],
-      <Card key="m" tone="light" href="#checks" label="Real model check"><Title>Real model check</Title></Card>],
+      <Card key="m" href="#checks" label="Real model check"><Title>Real model check</Title></Card>],
     ["fee", [40, -430, 240, 208], [-537, -330, 342, 200], <Card key="f"><Figure value="3%" text="fee per request" /></Card>],
     ["connect", [700, -430, 340, 208], [195, -100, 342, 200],
       <Card key="c" href="#connect" label="Connect your code"><Title>Change one line of code</Title></Card>],
@@ -179,7 +179,7 @@ export function buildTiles(providers: ProviderRow[]): Tile[] {
     ["top", [700, -196, 270, 220], [-537, -100, 342, 200],
       <Card key="t" href="#providers" label={`Top provider scores ${top.trust_score} of 100`}><Figure value={String(top.trust_score)} text="top provider score" /></Card>],
     ["truth", [-1040, -196, 310, 220], [195, 130, 342, 200],
-      <Card key="tr" tone="light" href="/studio#providers" label="Open the Truth Board"><Title>Truth Board</Title></Card>],
+      <Card key="tr" href="/studio#providers" label="Open the Truth Board"><Title>Truth Board</Title></Card>],
     ["host", [-940, 220, 300, 196], [-537, 130, 342, 200],
       <Card key="ho" href="/studio#providers" label="List your GPU"><Title>List your GPU</Title></Card>],
   ];
