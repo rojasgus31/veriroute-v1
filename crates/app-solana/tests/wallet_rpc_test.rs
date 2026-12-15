@@ -2,7 +2,7 @@ use app_solana::rpc::{
     parse_get_balance, parse_get_recent_signatures, parse_get_token_balances,
     parse_simulate_transaction, AccountSnapshot, SignatureInfo, SimulationOutcome, TokenBalance,
 };
-use app_solana::{MockSolanaVerifier, SolanaRpcVerifier};
+use app_solana::{token_accounts_params, MockSolanaVerifier, SolanaRpcVerifier, SPL_TOKEN_PROGRAM_ID};
 use serde_json::{json, Value};
 
 const WALLET: &str = "6cGXszer5keoaWm8Co5G9f4KGBThuGz4NsKTqYij1emg";
@@ -302,4 +302,15 @@ async fn mock_request_airdrop_returns_set_signature() {
         mock.request_airdrop(WALLET, 1_000_000_000).await.unwrap(),
         "airsig"
     );
+}
+
+#[test]
+fn token_accounts_params_filter_is_single_key() {
+    let params = token_accounts_params(WALLET);
+    let arr = params.as_array().unwrap();
+    assert_eq!(arr[0], json!(WALLET));
+    let filter = arr[1].as_object().unwrap();
+    assert_eq!(filter.len(), 1, "RPC requires a single-key filter map: {filter:?}");
+    assert_eq!(filter["programId"], json!(SPL_TOKEN_PROGRAM_ID));
+    assert_eq!(arr[2]["encoding"], json!("jsonParsed"));
 }

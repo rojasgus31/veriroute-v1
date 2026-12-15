@@ -249,6 +249,18 @@ fn extract_micros_from_info(info: &Value) -> Option<i64> {
     Some(scale_raw_token_amount_to_micros(raw, 6))
 }
 
+/// Params for `getTokenAccountsByOwner`: the filter must be a single-key map
+/// (`{"programId": ...}`); `encoding` belongs in the options object. Combining them
+/// is rejected by the RPC with -32602 "expected map with a single key".
+#[doc(hidden)]
+pub fn token_accounts_params(owner: &str) -> Value {
+    json!([
+        owner,
+        {"programId": SPL_TOKEN_PROGRAM_ID},
+        {"encoding": "jsonParsed", "commitment": "confirmed"}
+    ])
+}
+
 pub fn parse_get_balance(result: &Value) -> Result<u64, SolanaError> {
     result
         .get("value")
@@ -810,12 +822,9 @@ impl SolanaRpcVerifier for JsonRpcSolanaVerifier {
         owner: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<TokenBalance>, SolanaError>> + Send + 'a>> {
         Box::pin(async move {
-            let params = json!([
-                owner,
-                {"programId": SPL_TOKEN_PROGRAM_ID, "encoding": "jsonParsed"},
-                {"commitment": "confirmed"}
-            ]);
-            let res = self.rpc_call("getTokenAccountsByOwner", params).await?;
+            let res = self
+                .rpc_call("getTokenAccountsByOwner", token_accounts_params(owner))
+                .await?;
             parse_get_token_balances(&res)
         })
     }
