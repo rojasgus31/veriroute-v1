@@ -73,9 +73,53 @@ exact upstream chat model ID, and the required payout wallet. Under **Live AI
 Keys**, select the registered destination, enter the operator token and the
 provider's API key, then save. The gateway appends `/chat/completions`; it
 supports bearer-authenticated compatible endpoints and keyless providers.
-Runtime keys are memory-only. Clearing a key removes it for this run; a preset
-environment key is loaded again on restart. `UPSTREAM_API_KEY` is no longer
-shared across providers. API usage is billed by your provider.
+Provider keys entered in the Studio are saved sealed (ChaCha20-Poly1305) in the
+gateway database so they survive a restart. The sealing key is a random 32-byte
+file next to the database (`<DATABASE_PATH>.key`, created owner-only); keep the
+two together and do not share the `.key` file. A preset environment key is
+loaded on restart. `UPSTREAM_API_KEY` is no longer shared across providers. API
+usage is billed by your provider.
+
+### Signed receipts and devnet anchoring
+
+The Studio chat has three sources: Gateway, OpenRouter (your own key, Standard or
+Strict privacy mode) and Free marketplace. Replies from OpenRouter chat and
+**non-streaming** marketplace replies come with a receipt, schema
+`sunroute.inference_receipt.v1`. The marketplace reply carries it under
+`signed_receipt` as `{receipt, prompt_salt_hex, reply_salt_hex}`.
+
+**What a receipt is.** The gateway signs (Ed25519) a set of claims about one
+request: requested model, the model and provider the upstream *reported*, token
+counts, latency, the privacy level below, an optional wallet the client named,
+and two salted commitments (hashes) of the prompt and the reply. The receipt
+stores no prompt or reply text. The two salts are returned once with the reply,
+are not stored by the gateway, and are shown once to the user; keep them if you
+may later want to prove which prompt/reply a receipt refers to. Without the
+salts the commitments cannot be opened.
+
+**What it does not prove.** A receipt proves the gateway signed these claims. It
+does **not** prove the prompt was or was not retained, that the provider behaved
+as it reported, or that the named wallet is controlled by the requester (the
+wallet is a claim the gateway does not check beyond its format). "Listed",
+"requested" and "reported" are facts about what a third party said.
+
+**Privacy levels** (`privacy.level`):
+
+- `retention_routing_not_requested` — Standard mode; no zero-retention routing was asked of OpenRouter.
+- `retention_routing_requested_route_listed` — Strict mode; zero-retention routing was requested and OpenRouter's list showed a route for this model at request time.
+- `canary_checked` — marketplace: this provider and model had a passed SunRoute check in the last 24 hours with no triggered canary. A canary is a tripwire for one kind of leak, not a retention guarantee.
+- `unverified` — none of the above applies.
+
+**Endpoints.**
+
+- `POST /v1/receipts/verify` `{receipt}` — stateless. Reports separate checks, not one flag: `digest`, `signature`, `authority` (`configured` or `dev`), `issuer` (`pubkey`, `is_this_gateway`) and `anchor` (`state`: `not_anchored`, `verified`, `not_found`, `failed_transaction`, `memo_mismatch`, `signer_mismatch`, `rpc_unavailable`). A valid signature alone only shows the receipt is intact; check `is_this_gateway` to see whether this gateway's key signed it.
+- `POST /v1/receipts/anchor` `{receipt, wallet}` — devnet only. Returns an unsigned Solana Memo transaction (`transaction_base64`, `message_base58`, `memo`) that writes `sunroute:r1:<receipt digest>`. Your wallet signs and sends it; the gateway does not. Put the resulting transaction signature in the receipt's `anchor_signature` field (it is not covered by the receipt signature) and verify again. Only receipts that verify and were issued by this gateway's key can be anchored. The chain records a digest, not the conversation.
+
+**Authority key.** The signing key comes from `SOLANA_AUTHORITY_SEED_HEX` (32 bytes, hex); receipts then say `authority: "configured"`. If it is unset or blank the gateway signs with a built-in development seed whose public key is **publicly known**, and receipts say `authority: "dev"`. Dev receipts are not production-signed: anyone can mint one. Set your own seed for anything beyond local use.
+
+**RPC.** On-chain checks and the anchor blockhash use `SOLANA_RPC_URL`; unset, it defaults to `https://api.devnet.solana.com` on devnet. Receipts and anchoring are devnet only. Cluster is chosen with `SOLANA_CLUSTER`.
+
+**Smoke check.** `bash scripts/smoke_free_marketplace.sh` runs the receipt tests (marketplace reply → receipt → verify, against a mock upstream), then starts a throwaway gateway on `127.0.0.1:${SMOKE_PORT:-8083}` and confirms verify/anchor reject a forged receipt. It does not call a real provider or the chain. Anchoring on real devnet needs a funded wallet and is checked by hand.
 
 - `GET /` — Built-in interactive dark-mode **Shadow API Truth Board** & `x402` playground
 - `GET /health` — Cluster, token symbols, fee basis points, and demo-mode health status
