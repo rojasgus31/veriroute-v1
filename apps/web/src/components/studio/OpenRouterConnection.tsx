@@ -11,7 +11,7 @@ import { forgetOpenRouterKey, loadOpenRouterKey, saveOpenRouterKey } from "./ope
 type Model = {
   id: string;
   name: string;
-  status: "free" | "paid" | "unknown" | "unsupported" | "retention_unavailable";
+  status: "free" | "paid" | "unknown" | "unsupported" | "retention_unavailable" | "retention_degraded";
   input_per_million: number | null;
   output_per_million: number | null;
 };
@@ -33,6 +33,7 @@ const statusLabel = {
   unknown: "Price unavailable",
   unsupported: "Doesn’t support plain chat",
   retention_unavailable: "No advertised retention-restricted route",
+  retention_degraded: "Zero-retention endpoint is down right now",
 };
 const PRIVACY_SETTING = "sunroute_openrouter_zdr";
 const dollars = new Intl.NumberFormat("en-US", {
@@ -240,7 +241,7 @@ export function OpenRouterConnection({ mode, saved, onConnection, onForget, onCh
         {models && <form onSubmit={send} className="grid gap-3 border-t border-border pt-4">
           <p role="status" className="m-0 text-sm text-muted-foreground">
             {models.length} chat models found · {freeCount} free to select
-            {zdrRequested && ` · ${models.filter((model) => model.status === "retention_unavailable").length} free models hidden because their free endpoint may keep prompts. Turn off retention routing to use them.`}
+            {zdrRequested && ` · ${models.filter((model) => model.status === "retention_unavailable").length} free models unavailable because their free endpoint may keep prompts; turn off retention routing to use them. Models marked down have an unhealthy zero-retention endpoint right now.`}
           </p>
           <label className="grid gap-2 text-sm">Search models
             <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by model or provider" />

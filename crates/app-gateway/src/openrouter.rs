@@ -164,6 +164,25 @@ enum OpenRouterRequest<'a> {
     Chat(&'a Value),
 }
 
+/// Runs `attempt`, and runs it once more after `delay` if OpenRouter rate-limited it.
+/// The retry sends the same request, so privacy and price limits are never loosened.
+async fn retry_once_on_rate_limit<T, F, Fut>(
+    delay: Duration,
+    mut attempt: F,
+) -> Result<T, GatewayError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, GatewayError>>,
+{
+    match attempt().await {
+        Err(GatewayError::UpstreamRateLimited(_)) => {
+            tokio::time::sleep(delay).await;
+            attempt().await
+        }
+        other => other,
+    }
+}
+
 /// OpenRouter's own explanation from an error body, as one short plain-text line.
 fn upstream_detail(body: &[u8]) -> Option<String> {
     let error = serde_json::from_slice::<Value>(body).ok()?;
@@ -192,9 +211,14 @@ fn upstream_status_error(
             "OpenRouter rejected this API key or account permissions".into(),
         ),
         StatusCode::TOO_MANY_REQUESTS => GatewayError::UpstreamRateLimited(match request {
-            OpenRouterRequest::Chat(_) => format!(
-                "OpenRouter rate-limited this free model: {}. Free models run on a shared free pool, so this is OpenRouter’s limit, not SunRoute’s. Try another free model or retry in a minute.",
-                detail.as_deref().unwrap_or("no reason given")
+            OpenRouterRequest::Chat(body) => format!(
+                "OpenRouter rate-limited this free model: {}. Free models run on a shared free pool, so this is OpenRouter’s limit, not SunRoute’s.{} Try another free model or retry in a minute.",
+                detail.as_deref().unwrap_or("no reason given"),
+                if body["provider"]["zdr"] == true {
+                    " With retention routing on, OpenRouter may use only a model’s zero-retention endpoint, often a single shared one, so it hits limits sooner. Turning retention routing off widens the pool."
+                } else {
+                    ""
+                }
             ),
             _ => "OpenRouter rate-limited the model list request for your key. Wait a minute, then refresh the models.".into(),
         }),
@@ -264,19 +288,35 @@ fn restrict_to_retention_routes(
     // `/models?zdr=true` matches a model when ANY endpoint is zero-retention, which includes
     // paid endpoints of a model whose free endpoint retains prompts. Only a zero-priced
     // zero-retention endpoint of this exact model ID makes a free route.
-    let ids: HashSet<_> = rows
+    let free_routes: Vec<_> = rows
         .iter()
         .filter(|row| {
             ["prompt", "completion"]
                 .iter()
                 .all(|field| row["pricing"][field].as_str().is_some_and(zero_price))
         })
-        .filter_map(|row| row["model_id"].as_str())
+        .filter_map(|row| {
+            Some((
+                row["model_id"].as_str()?,
+                row["status"].as_i64().unwrap_or(0),
+            ))
+        })
         .collect();
     for model in models {
-        if model.status == "free" && !ids.contains(model.id.as_str()) {
-            model.status = "retention_unavailable";
+        if model.status != "free" {
+            continue;
         }
+        let healthy = free_routes
+            .iter()
+            .filter(|(id, _)| *id == model.id)
+            .map(|(_, status)| *status == 0)
+            .reduce(|any, ok| any || ok);
+        model.status = match healthy {
+            None => "retention_unavailable",
+            // OpenRouter flags the only zero-retention endpoint as degraded or down.
+            Some(false) => "retention_degraded",
+            Some(true) => "free",
+        };
     }
     Ok(())
 }
@@ -385,10 +425,10 @@ pub(crate) async fn chat(
         ));
     }
     let started = Instant::now();
-    let response = openrouter_json(
-        &key,
-        OpenRouterRequest::Chat(&chat_payload(&input.model, prompt, input.zdr_requested)),
-    )
+    let payload = chat_payload(&input.model, prompt, input.zdr_requested);
+    let response = retry_once_on_rate_limit(Duration::from_secs(3), || {
+        openrouter_json(&key, OpenRouterRequest::Chat(&payload))
+    })
     .await?;
     let result = chat_result(
         &response,
@@ -497,6 +537,58 @@ mod tests {
         assert_eq!(result["receipt"]["zdr_requested"], true);
         assert_eq!(result["receipt"]["latency_ms"], 52);
         assert!(result["receipt"].get("verified_no_retention").is_none());
+    }
+
+    #[test]
+    fn degraded_zero_retention_endpoints_are_marked_and_retention_limits_are_explained() {
+        let rows = json!({"data": [
+            {"id":"t/up:free","pricing":{"prompt":"0","completion":"0"}},
+            {"id":"t/down:free","pricing":{"prompt":"0","completion":"0"}},
+        ]});
+        let mut models = catalog(&rows).unwrap();
+        restrict_to_retention_routes(
+            &mut models,
+            &json!({"data":[
+                {"model_id":"t/up:free","status":0,"pricing":{"prompt":"0","completion":"0"}},
+                {"model_id":"t/down:free","status":-5,"pricing":{"prompt":"0","completion":"0"}},
+            ]}),
+        )
+        .unwrap();
+        let status = |id: &str| models.iter().find(|m| m.id == id).unwrap().status;
+        assert_eq!(status("t/up:free"), "free");
+        assert_eq!(status("t/down:free"), "retention_degraded");
+        let payload = chat_payload("t/up:free", "hi", true);
+        let message = upstream_status_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            OpenRouterRequest::Chat(&payload),
+            Some("busy".into()),
+        )
+        .to_string();
+        assert!(message.contains("zero-retention endpoint"));
+    }
+
+    #[tokio::test]
+    async fn rate_limits_are_retried_once_and_other_errors_are_not() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let result = retry_once_on_rate_limit(Duration::ZERO, || async {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err(GatewayError::UpstreamRateLimited("busy".into()))
+            } else {
+                Ok(1)
+            }
+        })
+        .await;
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let calls = AtomicUsize::new(0);
+        let result: Result<u8, _> = retry_once_on_rate_limit(Duration::ZERO, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(GatewayError::Unauthorized("no".into()))
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
