@@ -156,10 +156,9 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
     )
     .await;
     assert_eq!(audit_res.status(), StatusCode::OK);
-    let audit_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(audit_res.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let audit_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(audit_res.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
     assert_eq!(audit_json["fingerprint_passed"], true);
     assert_eq!(audit_json["canary_breached"], false);
 
@@ -214,10 +213,9 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
             .unwrap(),
     )
     .await;
-    let models_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(models_res.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let models_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(models_res.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
     let model_providers: Vec<&str> = models_json["data"]
         .as_array()
         .unwrap()
@@ -245,10 +243,9 @@ async fn canary_trap_slashes_leaky_provider_to_zero_bans_routing_and_signs_solan
     )
     .await;
     assert_eq!(spoof_res.status(), StatusCode::OK);
-    let spoof_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(spoof_res.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let spoof_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(spoof_res.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
     assert_eq!(spoof_json["fingerprint_passed"], false);
     assert_eq!(spoof_json["updated_trust_score"], 40);
 }
@@ -389,7 +386,9 @@ async fn sandbox_node_works_zero_keys_and_unauthenticated_external_probe_preserv
     .await;
     assert_eq!(sandbox_probe.status(), StatusCode::OK);
     let sandbox_json: serde_json::Value = serde_json::from_slice(
-        &to_bytes(sandbox_probe.into_body(), 1024 * 1024).await.unwrap(),
+        &to_bytes(sandbox_probe.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(sandbox_json["fingerprint_passed"], true);
@@ -455,4 +454,61 @@ async fn sandbox_node_works_zero_keys_and_unauthenticated_external_probe_preserv
     let key_status: serde_json::Value =
         serde_json::from_slice(&to_bytes(set_key.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(key_status["configured"]["gemini"], true);
+}
+
+#[tokio::test]
+async fn upstream_429_on_a_run_check_is_a_rate_limit_not_a_trust_penalty() {
+    let mock_upstream =
+        Router::new().fallback(|| async move { (StatusCode::TOO_MANY_REQUESTS, "slow down") });
+    let db = Database::open_in_memory().unwrap();
+    let brand = get_brand_config_from_map(&HashMap::new());
+    app_providers::seed_database(&db, &brand).unwrap();
+    let state = Arc::new(AppState::with_mock_upstream(brand, db, mock_upstream));
+    let router = build_router(state.clone());
+
+    let res = dispatch_request(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/audits/run")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "provider_id": "seed_gemini_free",
+                    "model_slug": "gemini-3.5-flash-lite"
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    let status = res.status();
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["error"]["type"], "rate_limited");
+    assert_eq!(
+        body["error"]["message"],
+        "This provider is rate-limiting free requests right now. Try again in a minute."
+    );
+
+    let db = state.db_mutex().lock().await;
+    let (trust, runs): (i64, i64) = (
+        db.connection()
+            .query_row(
+                "SELECT trust_score FROM providers WHERE id='seed_gemini_free'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+        db.connection()
+            .query_row(
+                "SELECT COUNT(*) FROM canary_runs WHERE provider_id='seed_gemini_free'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+    );
+    assert_eq!(trust, 98);
+    assert_eq!(runs, 0);
 }

@@ -223,7 +223,7 @@ pub fn build_provider_aware_challenge_probe(
     let mut payload = json!({
         "model": upstream_model_id,
         "temperature": 0.0,
-        "max_tokens": if is_gemini { 512 } else { 128 },
+        "max_tokens": 1024,
         "messages": [
             {
                 "role": "system",
@@ -404,6 +404,11 @@ async fn execute_audit(
                 } else {
                     GatewayError::UpstreamFailure(format!("provider returned HTTP {status_code}"))
                 });
+            }
+            if resp.status == StatusCode::TOO_MANY_REQUESTS {
+                return Err(GatewayError::RateLimited(
+                    "This provider is rate-limiting free requests right now. Try again in a minute.",
+                ));
             }
             return Err(GatewayError::InvalidRequest(upstream_failure_message(
                 &provider_name,
@@ -723,9 +728,6 @@ fn upstream_failure_message(provider_name: &str, status: u16) -> String {
         404 => format!(
             "{provider_name} does not recognise this model (HTTP 404). The model may have been retired; add current models from Providers → Add."
         ),
-        429 => format!(
-            "{provider_name} is rate-limiting this check (HTTP 429). Try again shortly."
-        ),
         _ => format!("{provider_name} returned HTTP {status}."),
     }
 }
@@ -752,18 +754,29 @@ mod failure_message_tests {
     }
 
     #[test]
-    fn rate_limit_message() {
-        assert_eq!(
-            upstream_failure_message("OpenRouter", 429),
-            "OpenRouter is rate-limiting this check (HTTP 429). Try again shortly."
-        );
-    }
-
-    #[test]
     fn other_statuses_are_plain() {
         assert_eq!(
             upstream_failure_message("OpenRouter", 500),
             "OpenRouter returned HTTP 500."
         );
+    }
+}
+
+#[cfg(test)]
+mod probe_budget_tests {
+    use super::*;
+
+    #[test]
+    fn probe_allows_1024_tokens_for_every_provider() {
+        let c = VerificationChallenge::from_seed("budget");
+        for (pid, model) in [
+            ("seed_openrouter_free", "z-ai/glm-5.3:free"),
+            ("seed_gemini_free", "gemini-3.5-flash-lite"),
+        ] {
+            let body = build_provider_aware_challenge_probe(pid, "https://t.test/x", model, &c);
+            assert_eq!(body["max_tokens"], 1024, "{pid}");
+        }
+        let legacy = build_canary_and_fingerprint_probe("https://t.test/x", "z-ai/glm-5.3:free");
+        assert_eq!(legacy["max_tokens"], 1024);
     }
 }

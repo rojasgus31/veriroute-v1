@@ -334,24 +334,35 @@ export function useStudio() {
 
   async function audit(p: Provider) {
     const at = Date.now();
-    const slug = models.find((m) => m.owned_by === p.provider_id)?.id;
+    const slugs = models.filter((m) => m.owned_by === p.provider_id).map((m) => m.id);
+    const first = slugs[0];
+    let ran = first;
     const record = (r: Omit<CheckResult, "providerId" | "providerName" | "modelSlug" | "at">) =>
       setChecks((c) => ({
         ...c,
-        [p.provider_id]: { providerId: p.provider_id, providerName: p.name, modelSlug: slug ?? "", at, ...r },
+        [p.provider_id]: { providerId: p.provider_id, providerName: p.name, modelSlug: ran ?? "", at, ...r },
       }));
-    if (!slug) {
+    if (!first) {
       const message = "Register a model for this provider first.";
       record({ ok: false, message });
       setNotice({ kind: "warn", text: message });
       return;
     }
-    const { res, body } = await api("/v1/audits/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider_id: p.provider_id, model_slug: slug, auditor_wallet: wallet }),
-    });
+    // A rate-limited free model says nothing about honesty: try the provider's next model.
+    const run = (slug: string) =>
+      api("/v1/audits/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider_id: p.provider_id, model_slug: slug, auditor_wallet: wallet }),
+      });
+    let { res, body } = await run(first);
+    for (let i = 1; res.status === 429 && i < Math.min(slugs.length, 5); i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      ran = slugs[i];
+      ({ res, body } = await run(ran));
+    }
     if (!res.ok) {
+      ran = first;
       const message = body.error?.message || `Check failed (${res.status}).`;
       record({ ok: false, message });
       setNotice({ kind: "warn", text: message });
@@ -367,7 +378,10 @@ export function useStudio() {
       message: body.canary_breached ? "The provider fetched the canary link and was removed from routing." : undefined,
     });
     await refresh();
-    setNotice({ kind: "ok", text: `${p.name} checked in ${body.latency_ms} ms. Receipt signed.` });
+    setNotice({
+      kind: "ok",
+      text: `${p.name} checked in ${body.latency_ms} ms. Receipt signed.${ran !== first ? ` Checked ${first} → ran on ${ran}.` : ""}`,
+    });
   }
 
   function dismissCheck(providerId: string) {
