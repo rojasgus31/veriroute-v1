@@ -27,6 +27,42 @@ const WALLET: &str = "6cGXszer5keoaWm8Co5G9f4KGBThuGz4NsKTqYij1emg";
 const RECIPIENT: &str = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
 const NOW: i64 = 1_700_000_000;
 
+#[test]
+fn wallet_action_json_uses_type_tag_and_flattens_proposal() {
+    let read = serde_json::to_value(WalletAction::Read {
+        title: "t".into(),
+        rows: vec![("k".into(), "v".into())],
+    })
+    .unwrap();
+    assert_eq!(read["type"], json!("read"));
+    assert_eq!(read["title"], json!("t"));
+
+    let proposal = serde_json::to_value(WalletAction::Proposal(Proposal {
+        token: "tok".into(),
+        expires_at: 1,
+        summary: "s".into(),
+        kind: "transfer_sol".into(),
+        to: Some(RECIPIENT.into()),
+        amount_display: "0.01 SOL".into(),
+        fee_payer: WALLET.into(),
+        extra_rent_lamports: 0,
+        payer_lamports_change: None,
+        simulation_logs: vec![],
+        transaction_base64: "AAAA".into(),
+        message_base58: "1111".into(),
+        caip2_chain: "solana:devnet".into(),
+    }))
+    .unwrap();
+    assert_eq!(proposal["type"], json!("proposal"));
+    assert_eq!(proposal["kind"], json!("transfer_sol"));
+    assert_eq!(proposal["to"], json!(RECIPIENT));
+    assert!(proposal.get("proposal").is_none());
+
+    let blocked = serde_json::to_value(WalletAction::Blocked { reason: "no".into() }).unwrap();
+    assert_eq!(blocked["type"], json!("blocked"));
+    assert_eq!(blocked["reason"], json!("no"));
+}
+
 fn app_state() -> (Arc<AppState>, Arc<MockSolanaVerifier>) {
     let brand = get_brand_config_from_map(&HashMap::new());
     let solana_cfg = SolanaSettlementConfig::default_for_brand(&brand);

@@ -62,10 +62,10 @@ export type Proposal = {
 };
 
 export type WalletAction =
-  | { kind: "read"; title: string; rows: [string, string][] }
-  | { kind: "proposal"; proposal: Proposal }
-  | { kind: "blocked"; reason: string }
-  | { kind: "rejected"; reason: string };
+  | { type: "read"; title: string; rows: [string, string][] }
+  | ({ type: "proposal" } & Proposal)
+  | { type: "blocked"; reason: string }
+  | { type: "rejected"; reason: string };
 
 export interface ChatItem {
   /** Personal OpenRouter replies carry a signed receipt and what OpenRouter reported. */

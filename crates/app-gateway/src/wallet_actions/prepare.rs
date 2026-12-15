@@ -15,6 +15,7 @@ use crate::AppState;
 /// Outcome of running an intent: a read-only result, a signed-pending proposal, a blocked
 /// action, or a rejected action.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum WalletAction {
     Read {
         title: String,

@@ -62,7 +62,7 @@ export function WalletActionCard({
   const [signature, setSignature] = useState<string | null>(null);
   const refreshedRef = useRef(false);
 
-  const proposal = actionState.kind === "proposal" ? actionState.proposal : null;
+  const proposal = actionState.type === "proposal" ? actionState : null;
   const remaining = proposal
     ? Math.max(0, proposal.expires_at - Math.floor(Date.now() / 1000))
     : 0;
@@ -134,7 +134,7 @@ export function WalletActionCard({
     }
   }
 
-  if (actionState.kind === "read") {
+  if (actionState.type === "read") {
     return (
       <Card className="mt-3">
         <CardHeader>
@@ -157,7 +157,7 @@ export function WalletActionCard({
     );
   }
 
-  if (actionState.kind === "blocked" || actionState.kind === "rejected") {
+  if (actionState.type === "blocked" || actionState.type === "rejected") {
     return (
       <Card className="mt-3">
         <CardContent className="p-4">
