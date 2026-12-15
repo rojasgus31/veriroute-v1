@@ -286,7 +286,7 @@ export function Studio() {
             {view === "providers" && <ProvidersView s={s} onKey={openKey}
               tab={providersTab} onTab={setProvidersTab}
               onOpenChat={openPersonalChat}
-              openRouterSaved={openRouterSaved} openRouterModels={openRouterModels}
+              openRouterSaved={openRouterSaved} openRouterModels={openRouterModels} operatorToken={operatorToken}
               marketplace={<Marketplace onTry={() => { setChatSource("marketplace"); go("chat"); }} />}
               connection={<OpenRouterConnection
                 saved={openRouterSaved}

@@ -66,19 +66,22 @@ The gateway allows 10 sessions per source address per hour and 30 requests per s
 
 A signed provider check describes its observations, not a guarantee of zero retention or an on-chain event. Contact the deployment operator with the audit ID to dispute a result.
 
-**Connect a custom provider locally:** Start the demo gateway with a private
-`SUNROUTE_OPERATOR_TOKEN` in its process environment. In Studio, register the
-provider with its HTTPS API base URL (for OpenAI: `https://api.openai.com/v1`),
-exact upstream chat model ID, and the required payout wallet. Under **Live AI
-Keys**, select the registered destination, enter the operator token and the
-provider's API key, then save. The gateway appends `/chat/completions`; it
-supports bearer-authenticated compatible endpoints and keyless providers.
+**Connect a provider locally:** Start the gateway with a private
+`SUNROUTE_OPERATOR_TOKEN` in its process environment. In Studio, open
+**Providers → Add**, enter the operator token under Account if you have not,
+then pick OpenRouter, Groq, Google Gemini or OpenAI, paste the provider's API
+key and choose **Find models**. Tick the models to offer (free ones are marked
+and listed first, with a **Select all free** shortcut) and choose **Add**. The
+gateway fills in the endpoint for you; there is no URL, price or wallet to type.
+New models start with zero retention unverified until a check passes. The
+gateway appends `/chat/completions` to the provider's base URL.
 Provider keys entered in the Studio are saved sealed (ChaCha20-Poly1305) in the
-gateway database so they survive a restart. The sealing key is a random 32-byte
-file next to the database (`<DATABASE_PATH>.key`, created owner-only); keep the
-two together and do not share the `.key` file. A preset environment key is
-loaded on restart. `UPSTREAM_API_KEY` is no longer shared across providers. API
-usage is billed by your provider.
+gateway database so they survive a restart; the browser never stores them. The
+sealing key is a random 32-byte file next to the database
+(`<DATABASE_PATH>.key`, created owner-only); keep the two together and do not
+share the `.key` file. A preset environment key is loaded on restart.
+`UPSTREAM_API_KEY` is no longer shared across providers. Usage is billed by the
+provider to the key owner; for OpenAI that is you, by OpenAI.
 
 ### Signed receipts and devnet anchoring
 

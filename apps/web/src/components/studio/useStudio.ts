@@ -319,28 +319,6 @@ export function useStudio() {
     }
   }
 
-  async function registerProvider(input: {
-    name: string;
-    endpoint_url: string;
-    payout_wallet: string;
-    model_slug: string;
-    upstream_model_id: string;
-    price_micros_per_million: number;
-  }) {
-    const { res, body } = await api("/v1/providers/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...input, supports_zero_retention: true }),
-    });
-    if (!res.ok) {
-      setNotice({ kind: "err", text: body.error?.message || "Registration failed." });
-      return null;
-    }
-    await refresh();
-    setNotice({ kind: "ok", text: `${input.name} registered.` });
-    return body.provider?.id as string | null;
-  }
-
   async function saveProviderKey(p: Provider, key: string, operatorToken: string) {
     const { res, body } = await api("/v1/admin/provider-keys", {
       method: "POST",
@@ -416,7 +394,7 @@ export function useStudio() {
     providers, models, audits, selectedModel, setSelectedModel,
     messages, sending, notice, setNotice, checks, dismissCheck,
     refresh, startSession, connectWallet, disconnectWallet, send,
-    registerProvider, saveProviderKey, audit, simulateLeak, resetDemo,
+    saveProviderKey, audit, simulateLeak, resetDemo,
   };
 }
 

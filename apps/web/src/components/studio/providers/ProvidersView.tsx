@@ -6,17 +6,16 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { ActionButton, EmptyState, Field, PageHeader, PendingButton, TAP } from "../parts";
+import { EmptyState, PageHeader, PendingButton, TAP } from "../parts";
+import { ProviderConnect } from "./ProviderConnect";
 import { RouteMap } from "../RouteMap";
 import type { CheckResult, Provider, Studio } from "../useStudio";
 
-const OPENROUTER = "https://openrouter.ai/api/v1";
 const SANDBOX = "seed_sunroute_sandbox";
 
 type Status = "ready" | "needs-key" | "removed";
@@ -209,111 +208,6 @@ function ProviderSummary({ providers }: { providers: Provider[] }) {
   );
 }
 
-/* ------------------------------- Add ------------------------------- */
-
-function FormSection({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
-  return (
-    <section className="grid gap-4 border-t pt-6 first:border-t-0 first:pt-0">
-      <div className="grid gap-1">
-        <h2 className="m-0 text-sm font-medium">{title}</h2>
-        <p className="m-0 text-xs text-muted-foreground">{description}</p>
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function AddProviderForm({ s, onRegistered }: { s: Studio; onRegistered: (p: Provider) => void }) {
-  const [f, setF] = useState({
-    name: "", endpoint_url: "", payout_wallet: s.wallet ?? "",
-    model_slug: "", upstream_model_id: "", price: "0",
-  });
-  const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
-  const wallet = f.payout_wallet || s.wallet || "";
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      const id = await s.registerProvider({
-        name: f.name, endpoint_url: f.endpoint_url, payout_wallet: wallet,
-        model_slug: f.model_slug, upstream_model_id: f.upstream_model_id || f.model_slug,
-        price_micros_per_million: Number(f.price),
-      });
-      if (!id) return;
-      onRegistered({
-        provider_id: id, name: f.name, endpoint_url: f.endpoint_url.replace(/\/+$/, ""),
-        trust_score: 85, canary_breached: false, is_seeded: false, ready: false,
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Register a provider</CardTitle>
-        <CardDescription>Any OpenAI-compatible endpoint over HTTPS. You add its API key right after.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={submit} className="grid max-w-2xl gap-6">
-          <FormSection title="Endpoint" description="Where requests are sent. The name is what you see in this Studio.">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="n" label="Provider name">
-                <Input id="n" required className="h-11 sm:h-9" value={f.name} onChange={set("name")} />
-              </Field>
-              <Field id="e" label="API base URL (HTTPS)">
-                <Input id="e" required type="url" className="h-11 sm:h-9" value={f.endpoint_url} onChange={set("endpoint_url")} placeholder="https://api.openai.com/v1" />
-              </Field>
-            </div>
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setF({ ...f, name: f.name || "OpenRouter", endpoint_url: OPENROUTER })}
-              >
-                Use OpenRouter preset
-              </Button>
-            </div>
-          </FormSection>
-
-          <FormSection title="Model" description="The name callers send, and the provider's own ID for the same model.">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="s" label="Model name in SunRoute">
-                <Input id="s" required className="h-11 sm:h-9" value={f.model_slug} onChange={set("model_slug")} placeholder="gemma-26b-free" />
-              </Field>
-              <Field id="u" label="Provider's exact model ID" hint="Copy it from the provider's model list. It is not the provider's name.">
-                <Input id="u" className="h-11 sm:h-9" value={f.upstream_model_id} onChange={set("upstream_model_id")} placeholder="google/gemma-4-26b-a4b-it:free" />
-              </Field>
-            </div>
-          </FormSection>
-
-          <FormSection title="Payout and price" description="Earnings go to this Solana wallet. Price is in micro-USD per million tokens; 0 means free.">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="w" label="Payout wallet (Solana)">
-                <Input id="w" required value={wallet} onChange={set("payout_wallet")} className="h-11 font-mono sm:h-9" />
-              </Field>
-              <Field id="p" label="Price per million tokens">
-                <Input id="p" type="number" min={0} required inputMode="numeric" className="h-11 tabular-nums sm:h-9" value={f.price} onChange={set("price")} />
-              </Field>
-            </div>
-          </FormSection>
-
-          <div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
-            <p className="m-0 text-xs text-muted-foreground">Registering does not start routing. The key comes next.</p>
-            <ActionButton type="submit" pending={busy} pendingLabel="Registering" className="w-full sm:w-auto">
-              Register provider
-            </ActionButton>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
-  );
-}
-
 /* ------------------------------- Receipts ------------------------------- */
 
 function AuditCard({ s, a }: { s: Studio; a: Studio["audits"][number] }) {
@@ -361,7 +255,7 @@ function AuditCard({ s, a }: { s: Studio; a: Studio["audits"][number] }) {
 
 /* ------------------------------- View ------------------------------- */
 
-export function ProvidersView({ s, onKey, tab, onTab, connection, marketplace, onOpenChat, openRouterSaved, openRouterModels }: {
+export function ProvidersView({ s, onKey, tab, onTab, connection, marketplace, onOpenChat, openRouterSaved, openRouterModels, operatorToken }: {
   s: Studio;
   onKey: (p: Provider) => void;
   tab: string;
@@ -373,6 +267,7 @@ export function ProvidersView({ s, onKey, tab, onTab, connection, marketplace, o
   onOpenChat: () => void;
   openRouterSaved: boolean;
   openRouterModels: number | null;
+  operatorToken: string;
 }) {
   const setTab = onTab;
   const shown = s.providers.filter((p) => !p.marketplace_managed && (p.provider_id !== SANDBOX || s.demoMode));
@@ -486,13 +381,7 @@ export function ProvidersView({ s, onKey, tab, onTab, connection, marketplace, o
 
         <TabsContent value="add" className="grid gap-6">
           {connection}
-          <AddProviderForm
-            s={s}
-            onRegistered={(p) => {
-              setTab("list");
-              onKey(p);
-            }}
-          />
+          <ProviderConnect s={s} operatorToken={operatorToken} onDone={() => setTab("list")} />
         </TabsContent>
 
         <TabsContent value="marketplace">{marketplace}</TabsContent>
