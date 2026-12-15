@@ -196,6 +196,30 @@
 - [ ] **Step 4: Verify in the browser** with a Playwright script and mocked gateway routes: a reply shows the panel; Verify renders every check; Anchor is absent with no wallet and present with a stubbed wallet-standard provider; the anchor signature is stored and the Explorer link appears; receipts survive a reload; a `dev` receipt shows the not-production-signed label.
 - [ ] **Step 5: Commit** `git add apps/web && git commit -m "feat: receipt panel with verify and devnet anchoring"`
 
+### Task 8b: Marketplace in Chat, and the Task 8 gaps
+
+Context: the Studio keeps the original three-item sidebar (Chat, Providers, Account) and the original chat window (`chat/ChatView.tsx`, `ChatSurface`). Task 8 left gaps (below) and the marketplace is only a form on a Providers tab.
+
+**Files:**
+- Create: `apps/web/src/components/studio/chat/MarketplaceChat.tsx`
+- Modify: `apps/web/src/components/studio/Studio.tsx`, `chat/ReceiptPanel.tsx`, `receiptStore.ts`, `Marketplace.tsx`
+
+**Interfaces:**
+- Consumes: `ChatSurface` (props in `chat/ChatView.tsx`), `PersonalChat.tsx` as the pattern, `marketplaceApi` (`marketplaceApi.ts`: `models`, `sessions`, `chat/completions`), `ReceiptPanel`, `ReceiptWalletContext`. A marketplace reply is OpenAI-shaped JSON with an added top-level `signed_receipt` (`{receipt, prompt_salt_hex, reply_salt_hex}`), sent only for non-streaming requests; the request body may carry `wallet`.
+- Produces:
+  - Chat source switch is always visible (not only after OpenRouter is connected) with three sources: `Gateway` (default, the unchanged original chat), `OpenRouter`, `Free marketplace`. Choosing `OpenRouter` while not connected shows the existing "Connect OpenRouter" empty state whose button opens Providers → Add.
+  - `MarketplaceChat`: renders in `ChatSurface`; the model picker lists marketplace listings (`id`, `model_slug`, `provider_name`, with the price basis as a badge: "Independently verified free" or "Provider-declared free"); a free session starts on first send (reuse the session storage key `sunroute_marketplace_session`); sends `{model, max_tokens: 1024, messages: [...], wallet?}`; each reply shows `ReceiptPanel` built from `signed_receipt` with details derived from the reply (requested model, latency measured in the browser, tokens from `usage` when present). Copy states a canary cannot prove zero retention.
+  - `ReceiptPanel` gaps: "Anchor on devnet" is hidden when no wallet is connected and no `payload.wallet` exists; an `authority: "dev"` receipt shows the label "Development key — not production-signed"; a "Copy receipt JSON" button (clipboard; the JSON contains the receipt and salts); the Explorer link appears once anchored; an anchor made earlier is restored after a reload by reading the stored receipt with the same `receipt_id`.
+  - `receiptStore.ts` per Task 8: `saveReceipt`, `listReceipts`, `setAnchorSignature(receiptId, signature)`, `exportReceipt(receiptId)`; newest first, capped at 50, no prompt, reply or salts stored.
+  - `Marketplace.tsx` (Providers tab) keeps listings, evidence and "list an endpoint"; its "Try a free model" form is replaced by a button that opens Chat on the marketplace source (new optional prop `onTry`).
+- Not in scope: gateway chat receipts, streaming, backend changes.
+
+- [ ] **Step 1: Implement** the store changes and `ReceiptPanel` gaps.
+- [ ] **Step 2: Implement** `MarketplaceChat` and the three-source switch in `Studio.tsx`; wire `Marketplace` `onTry`.
+- [ ] **Step 3: Run** `npm run typecheck` and the production build in `apps/web` — Expected: both succeed.
+- [ ] **Step 4: Verify in the browser** (Playwright, mocked `/v1/marketplace/*` and `/v1/studio/openrouter/*` routes): the switch shows three sources on a fresh profile; Gateway is the default and unchanged; a marketplace reply shows the panel; Anchor is absent without a wallet and present with a stubbed wallet-standard provider; the anchor signature is stored, the Explorer link appears, and both survive a reload; a `dev` receipt shows the label.
+- [ ] **Step 5: Commit** `git add apps/web && git commit -m "feat: marketplace as a chat source; complete the receipt panel"`
+
 ### Task 9: End-to-end check and docs
 
 **Files:**
