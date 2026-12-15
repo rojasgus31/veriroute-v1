@@ -14,23 +14,28 @@ cargo test -p app-gateway --lib receipts
 # only checks what needs none: verify/anchor must reject anything that is not a receipt this
 # gateway issued. Set SMOKE_PORT to change the port (default 8083). The gateway is started here
 # and stopped by its own PID; nothing else is touched.
+command -v jq >/dev/null || { echo "jq is required for the live checks (brew install jq)" >&2; exit 1; }
+SCRATCH=""
+GATEWAY_PID=""
+trap '[ -z "$GATEWAY_PID" ] || kill "$GATEWAY_PID" 2>/dev/null || true; [ -z "$SCRATCH" ] || rm -rf "$SCRATCH"' EXIT
 PORT="${SMOKE_PORT:-8083}"
 BASE="http://127.0.0.1:${PORT}"
 SCRATCH="$(mktemp -d)"
 cargo build -p app-gateway
 GATEWAY_HOST=127.0.0.1 GATEWAY_PORT="$PORT" DATABASE_PATH="$SCRATCH/smoke.db" \
-  FREE_TIER_DEMO_MODE=true target/debug/app-gateway >"$SCRATCH/gateway.log" 2>&1 &
+  SOLANA_CLUSTER=devnet FREE_TIER_DEMO_MODE=true target/debug/app-gateway >"$SCRATCH/gateway.log" 2>&1 &
 GATEWAY_PID=$!
-trap 'kill "$GATEWAY_PID" 2>/dev/null || true; rm -rf "$SCRATCH"' EXIT
 
 for _ in $(seq 1 50); do
   curl -fs "$BASE/health" >/dev/null 2>&1 && break
   kill -0 "$GATEWAY_PID" 2>/dev/null || { cat "$SCRATCH/gateway.log"; echo "gateway exited" >&2; exit 1; }
   sleep 0.2
 done
+# If the port was already taken, /health may be answered by someone else's process.
+kill -0 "$GATEWAY_PID" 2>/dev/null || { cat "$SCRATCH/gateway.log"; echo "our gateway is not running (port $PORT in use?)" >&2; exit 1; }
 curl -fs "$BASE/health" >/dev/null
 
-post() { # path, json body -> "<status> <body>"
+post() { # path, json body -> prints the HTTP status; the body is left in $SCRATCH/out
   curl -s -o "$SCRATCH/out" -w '%{http_code}' -H 'content-type: application/json' -d "$2" "$BASE$1"
 }
 fail() { echo "FAIL: $1" >&2; cat "$SCRATCH/out" >&2; echo >&2; exit 1; }

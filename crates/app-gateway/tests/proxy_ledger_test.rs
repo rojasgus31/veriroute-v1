@@ -1131,6 +1131,34 @@ mod marketplace_receipts {
     }
 
     #[tokio::test]
+    async fn marketplace_receipt_verifies_through_the_http_route() {
+        let (router, _state, bearer) = fixture().await;
+        let (status, body) = ask(&router, &bearer, false).await;
+        assert_eq!(status, StatusCode::OK);
+        let reply: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let response = dispatch_request(
+            &router,
+            Request::post("/v1/receipts/verify")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "receipt": reply["signed_receipt"]["receipt"] })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let verdict: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
+                .unwrap();
+        let checks = &verdict["checks"];
+        assert_eq!(checks["digest"], true, "{verdict}");
+        assert_eq!(checks["signature"], true, "{verdict}");
+        assert_eq!(checks["issuer"]["is_this_gateway"], true, "{verdict}");
+        assert_eq!(checks["anchor"]["state"], "not_anchored", "{verdict}");
+    }
+
+    #[tokio::test]
     async fn recent_clean_canary_gives_canary_checked() {
         let (router, state, bearer) = fixture().await;
         add_canary(&state, "clean", 3600, false).await;
