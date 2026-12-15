@@ -21,12 +21,10 @@ import { PersonalChat } from "./chat/PersonalChat";
 import { ReceiptWalletContext } from "./chat/ReceiptPanel";
 import { useStudio, type Provider, type Studio as StudioState } from "./useStudio";
 
-type View = "marketplace" | "chat" | "openrouter" | "providers" | "account";
+type View = "chat" | "providers" | "account";
 const OPENROUTER_ENTRY = "sunroute_openrouter_provider";
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
-  { id: "marketplace", label: "Free marketplace", icon: NetworkIcon },
   { id: "chat", label: "Chat", icon: MessageSquareIcon },
-  { id: "openrouter", label: "OpenRouter", icon: KeyRoundIcon },
   { id: "providers", label: "Providers", icon: NetworkIcon },
   { id: "account", label: "Account", icon: WalletIcon },
 ];
@@ -128,7 +126,15 @@ export function Studio() {
   const [openRouterSaved, setOpenRouterSaved] = useState(false);
   const [openRouterModels, setOpenRouterModels] = useState<number | null>(null);
   const [gatewayChat, setGatewayChat] = useState(false);
+  const [providersTab, setProvidersTab] = useState("list");
   const personalChat = view === "chat" && openRouterSaved && !gatewayChat;
+  /** Which backend answers in Chat. Only shown once OpenRouter is connected, so the default screen is unchanged. */
+  const sourceControl = openRouterSaved ? (
+    <div role="group" aria-label="Chat source" className="inline-flex shrink-0 rounded-lg border border-border p-0.5">
+      <Button size="sm" variant={personalChat ? "ghost" : "secondary"} aria-pressed={!personalChat} onClick={() => setGatewayChat(true)}>Gateway</Button>
+      <Button size="sm" variant={personalChat ? "secondary" : "ghost"} aria-pressed={personalChat} onClick={() => setGatewayChat(false)}>OpenRouter</Button>
+    </div>
+  ) : null;
 
   useEffect(() => {
     setOperatorTokenState(window.sessionStorage.getItem("vr_operator") ?? "");
@@ -186,15 +192,7 @@ export function Studio() {
   );
 
   const live = s.demoMode === false;
-  const status = view === "openrouter" || personalChat ? (
-    <div className="border-t border-border px-3 pt-4 text-xs text-muted-foreground">
-      Personal connection · no wallet needed
-    </div>
-  ) : view === "marketplace" ? (
-    <div className="border-t border-border px-3 pt-4 text-xs text-muted-foreground">
-      Wallet-free inference
-    </div>
-  ) : (
+  const status = (
     <div className="grid gap-3 text-sm">
       <div className="grid gap-2 rounded-lg border p-3">
         <div className="flex items-center justify-between gap-2">
@@ -264,40 +262,31 @@ export function Studio() {
             </Button>
           </div>
         )}
-        {view === "chat" && (openRouterSaved && (gatewayChat || s.models.length > 0) ? (
-          <div className="mb-4 flex flex-wrap gap-2" aria-label="Chat connection">
-            <Button variant={personalChat ? "secondary" : "outline"} aria-pressed={personalChat} onClick={() => setGatewayChat(false)}>OpenRouter models</Button>
-            <Button variant={gatewayChat ? "secondary" : "outline"} aria-pressed={gatewayChat} onClick={() => setGatewayChat(true)}>Gateway models</Button>
-          </div>
-        ) : !openRouterSaved ? (
-          <Button variant="outline" className="mb-4 self-start" onClick={() => go("openrouter")}>Connect OpenRouter</Button>
-        ) : null)}
-        {view === "chat" && !personalChat && <ChatView s={s} onNeedKey={() => openKey(null)} goto={go} />}
-        {personalChat && (
+        {view === "chat" && (personalChat ? (
           <ReceiptWalletContext.Provider value={s.wallet}>
-            <PersonalChat wallet={s.wallet} onManage={() => go("openrouter")} onConnection={updateOpenRouter} />
+            <PersonalChat wallet={s.wallet} source={sourceControl} onManage={() => { setProvidersTab("add"); go("providers"); }} onConnection={updateOpenRouter} />
           </ReceiptWalletContext.Provider>
-        )}
-        {view === "openrouter" && (
-          <div className="pb-8">
-            <OpenRouterConnection
-              saved={openRouterSaved}
-              onChat={openPersonalChat}
-              onConnection={updateOpenRouter}
-              onForget={() => {
-                window.localStorage.removeItem(OPENROUTER_ENTRY);
-                setOpenRouterSaved(false);
-                setOpenRouterModels(null);
-              }}
-            />
-          </div>
-        )}
-        {view !== "chat" && view !== "openrouter" && (
+        ) : (
+          <ChatView s={s} source={sourceControl} onNeedKey={() => openKey(null)} goto={go} />
+        ))}
+        {view !== "chat" && (
           <div className="pb-[max(2rem,env(safe-area-inset-bottom))]">
-            {view === "marketplace" && <Marketplace />}
             {view === "providers" && <ProvidersView s={s} onKey={openKey}
-              onOpenRouter={() => go("openrouter")} onOpenChat={openPersonalChat}
-              openRouterSaved={openRouterSaved} openRouterModels={openRouterModels} />}
+              tab={providersTab} onTab={setProvidersTab}
+              onOpenChat={openPersonalChat}
+              openRouterSaved={openRouterSaved} openRouterModels={openRouterModels}
+              marketplace={<Marketplace />}
+              connection={<OpenRouterConnection
+                saved={openRouterSaved}
+                onChat={openPersonalChat}
+                onConnection={updateOpenRouter}
+                onForget={() => {
+                  window.localStorage.removeItem(OPENROUTER_ENTRY);
+                  setOpenRouterSaved(false);
+                  setOpenRouterModels(null);
+                  setGatewayChat(true);
+                }}
+              />} />}
             {view === "account" && <AccountView s={s} operatorToken={operatorToken} setOperatorToken={setOperatorToken} />}
           </div>
         )}

@@ -361,15 +361,20 @@ function AuditCard({ s, a }: { s: Studio; a: Studio["audits"][number] }) {
 
 /* ------------------------------- View ------------------------------- */
 
-export function ProvidersView({ s, onKey, onOpenRouter, onOpenChat, openRouterSaved, openRouterModels }: {
+export function ProvidersView({ s, onKey, tab, onTab, connection, marketplace, onOpenChat, openRouterSaved, openRouterModels }: {
   s: Studio;
   onKey: (p: Provider) => void;
-  onOpenRouter: () => void;
+  tab: string;
+  onTab: (tab: string) => void;
+  /** The OpenRouter key form, shown under Add. */
+  connection: React.ReactNode;
+  /** The free marketplace, shown in its own tab. */
+  marketplace: React.ReactNode;
   onOpenChat: () => void;
   openRouterSaved: boolean;
   openRouterModels: number | null;
 }) {
-  const [tab, setTab] = useState("list");
+  const setTab = onTab;
   const shown = s.providers.filter((p) => !p.marketplace_managed && (p.provider_id !== SANDBOX || s.demoMode));
   const withCheck = (p: Provider) => s.checks[p.provider_id];
 
@@ -384,6 +389,7 @@ export function ProvidersView({ s, onKey, onOpenRouter, onOpenChat, openRouterSa
             {!s.booting && <span className="font-mono text-xs tabular-nums text-muted-foreground">{shown.length}</span>}
           </TabsTrigger>
           <TabsTrigger value="add" className="min-h-9">Add</TabsTrigger>
+          <TabsTrigger value="marketplace" className="min-h-9">Free marketplace</TabsTrigger>
           <TabsTrigger value="receipts" className="min-h-9 gap-2">
             Receipts
             {!s.booting && <span className="font-mono text-xs tabular-nums text-muted-foreground">{s.audits.length}</span>}
@@ -400,7 +406,7 @@ export function ProvidersView({ s, onKey, onOpenRouter, onOpenChat, openRouterSa
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <Button variant="outline" className={TAP} onClick={openRouterModels === null ? onOpenRouter : onOpenChat}>
+                <Button variant="outline" className={TAP} onClick={openRouterModels === null ? () => setTab("add") : onOpenChat}>
                   {openRouterModels === null ? "Manage connection" : "Open Chat"}
                 </Button>
               </CardContent>
@@ -479,15 +485,7 @@ export function ProvidersView({ s, onKey, onOpenRouter, onOpenChat, openRouterSa
         </TabsContent>
 
         <TabsContent value="add" className="grid gap-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Connect OpenRouter</CardTitle>
-              <CardDescription>Find the models and prices available to your API key.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Button className={TAP} onClick={onOpenRouter}>{openRouterSaved ? "Manage OpenRouter" : "Connect OpenRouter"}</Button>
-            </CardContent>
-          </Card>
+          {connection}
           <AddProviderForm
             s={s}
             onRegistered={(p) => {
@@ -496,6 +494,8 @@ export function ProvidersView({ s, onKey, onOpenRouter, onOpenChat, openRouterSa
             }}
           />
         </TabsContent>
+
+        <TabsContent value="marketplace">{marketplace}</TabsContent>
 
         <TabsContent value="receipts">
           {s.booting ? (

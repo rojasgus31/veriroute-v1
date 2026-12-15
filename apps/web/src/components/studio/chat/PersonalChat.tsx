@@ -25,11 +25,12 @@ const TONE = { good: "secondary", warn: "outline", muted: "outline" } as const;
  * restrict routing and only offers models with a listed zero-retention route.
  */
 export function PersonalChat({
-  wallet, onManage, onConnection,
+  wallet, onManage, onConnection, source,
 }: {
   wallet: string | null;
   onManage: () => void;
   onConnection: (count: number | null) => void;
+  source?: React.ReactNode;
 }) {
   const [key, setKey] = useState("");
   const [models, setModels] = useState<OpenRouterModel[] | null>(null);
@@ -117,6 +118,7 @@ export function PersonalChat({
   const toolbar = (
     <div className="mb-5 grid gap-3">
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+        {source}
         <span id="model-label" className="shrink-0 text-sm text-muted-foreground">Model</span>
         {loading ? (
           <Skeleton className="h-11 w-full rounded-lg sm:h-9 sm:w-80" />

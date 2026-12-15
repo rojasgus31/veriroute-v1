@@ -176,7 +176,7 @@ export function ChatSurface({
   );
 }
 
-export function ChatView({ s, onNeedKey, goto }: { s: Studio; onNeedKey: () => void; goto: (v: "providers" | "account") => void }) {
+export function ChatView({ s, onNeedKey, goto, source }: { s: Studio; onNeedKey: () => void; goto: (v: "providers" | "account") => void; source?: ReactNode }) {
   const items = s.models.map((m) => ({
     value: m.id,
     label: `${m.id}${m.ready === false ? " (key needed)" : ""}`,
@@ -185,6 +185,7 @@ export function ChatView({ s, onNeedKey, goto }: { s: Studio; onNeedKey: () => v
 
   const toolbar = (
     <div className="mb-5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+      {source}
       <span id="model-label" className="shrink-0 text-sm text-muted-foreground">Model</span>
       {s.booting ? (
         <Skeleton className="h-11 w-full rounded-lg sm:h-9 sm:w-80" />
