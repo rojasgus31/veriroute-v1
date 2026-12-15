@@ -13,7 +13,6 @@ import { EmptyState, Field, PageHeader, PendingButton, Spinner, TAP } from "./pa
 import { RouteMap } from "./RouteMap";
 import { useWalletEnv, type Provider, type Studio } from "./useStudio";
 
-import { OpenRouterConnection } from "./OpenRouterConnection";
 
 /* -------------------------------- Providers -------------------------------- */
 
@@ -152,7 +151,13 @@ function Receipt({ s, a }: { s: Studio; a: Studio["audits"][number] }) {
   );
 }
 
-export function ProvidersView({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) {
+export function ProvidersView({ s, onKey, onOpenRouter, openRouterSaved, openRouterModels }: {
+  s: Studio;
+  onKey: (p: Provider) => void;
+  onOpenRouter: () => void;
+  openRouterSaved: boolean;
+  openRouterModels: number | null;
+}) {
   const [tab, setTab] = useState("list");
   const shown = s.providers.filter((p) => !p.marketplace_managed && (p.provider_id !== "seed_sunroute_sandbox" || s.demoMode));
   return (
@@ -166,12 +171,22 @@ export function ProvidersView({ s, onKey }: { s: Studio; onKey: (p: Provider) =>
         </TabsList>
 
         <TabsContent value="list" className="grid gap-4 pt-4">
+          {openRouterSaved && <Card>
+            <CardHeader>
+              <CardTitle>OpenRouter</CardTitle>
+              <CardDescription>Personal connection · {openRouterModels === null
+                ? "Reconnect to load models" : `${openRouterModels} free chat models available`}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button variant="outline" onClick={onOpenRouter}>{openRouterModels === null ? "Reconnect OpenRouter" : "Open chat and privacy details"}</Button>
+            </CardContent>
+          </Card>}
           {s.booting ? (
             <>
               <Skeleton className="h-48 w-full rounded-xl" />
               <Card className="py-0"><RowSkeletons /></Card>
             </>
-          ) : shown.length === 0 ? (
+          ) : shown.length === 0 && openRouterSaved ? null : shown.length === 0 ? (
             <EmptyState
               icon={NetworkIcon}
               title="No providers yet"
@@ -197,7 +212,15 @@ export function ProvidersView({ s, onKey }: { s: Studio; onKey: (p: Provider) =>
         </TabsContent>
 
         <TabsContent value="add" className="grid gap-4 pt-4">
-          <OpenRouterConnection />
+          <Card>
+            <CardHeader>
+              <CardTitle>Connect OpenRouter</CardTitle>
+              <CardDescription>Find the models and prices available to your API key.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button onClick={onOpenRouter}>{openRouterSaved ? "Manage OpenRouter" : "Connect OpenRouter"}</Button>
+            </CardContent>
+          </Card>
           <details className="rounded-xl border border-border p-4">
             <summary className="cursor-pointer text-sm font-medium">Advanced: register a custom endpoint</summary>
             <div className="mt-4">

@@ -15,12 +15,15 @@ import { Spinner, TAP } from "./parts";
 import { AccountView, ProvidersView } from "./views";
 import { ChatView } from "./chat/ChatView";
 import { Marketplace } from "./Marketplace";
+import { OpenRouterConnection } from "./OpenRouterConnection";
 import { useStudio, type Provider, type Studio as StudioState } from "./useStudio";
 
-type View = "marketplace" | "chat" | "providers" | "account";
+type View = "marketplace" | "chat" | "openrouter" | "providers" | "account";
+const OPENROUTER_ENTRY = "sunroute_openrouter_provider";
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "marketplace", label: "Free marketplace", icon: NetworkIcon },
   { id: "chat", label: "Chat", icon: MessageSquareIcon },
+  { id: "openrouter", label: "OpenRouter", icon: KeyRoundIcon },
   { id: "providers", label: "Providers", icon: NetworkIcon },
   { id: "account", label: "Account", icon: WalletIcon },
 ];
@@ -119,9 +122,12 @@ export function Studio() {
   const [keyOpen, setKeyOpen] = useState(false);
   const [keyTarget, setKeyTarget] = useState<Provider | null>(null);
   const [operatorToken, setOperatorTokenState] = useState("");
+  const [openRouterSaved, setOpenRouterSaved] = useState(false);
+  const [openRouterModels, setOpenRouterModels] = useState<number | null>(null);
 
   useEffect(() => {
     setOperatorTokenState(window.sessionStorage.getItem("vr_operator") ?? "");
+    setOpenRouterSaved(window.localStorage.getItem(OPENROUTER_ENTRY) === "1");
     const h = window.location.hash.slice(1) as View;
     if (NAV.some((n) => n.id === h)) setView(h);
     const onHash = () => {
@@ -164,7 +170,11 @@ export function Studio() {
   );
 
   const live = s.demoMode === false;
-  const status = view === "marketplace" ? (
+  const status = view === "openrouter" ? (
+    <div className="border-t border-border px-3 pt-4 text-xs text-muted-foreground">
+      Personal connection · no wallet needed
+    </div>
+  ) : view === "marketplace" ? (
     <div className="border-t border-border px-3 pt-4 text-xs text-muted-foreground">
       Wallet-free inference
     </div>
@@ -238,11 +248,33 @@ export function Studio() {
             </Button>
           </div>
         )}
-        {view === "chat" && <ChatView s={s} onNeedKey={() => openKey(null)} goto={go} />}
-        {view !== "chat" && (
+        {view === "chat" && <>
+          {openRouterSaved && <Button variant="outline" className="mb-4 self-start" onClick={() => go("openrouter")}>Chat with OpenRouter</Button>}
+          <ChatView s={s} onNeedKey={() => openKey(null)} goto={go} />
+        </>}
+        <div hidden={view !== "openrouter"} className="pb-8">
+          <OpenRouterConnection
+            saved={openRouterSaved}
+            onProviders={() => go("providers")}
+            onConnection={(count) => {
+              setOpenRouterModels(count);
+              if (count !== null) {
+                window.localStorage.setItem(OPENROUTER_ENTRY, "1");
+                setOpenRouterSaved(true);
+              }
+            }}
+            onForget={() => {
+              window.localStorage.removeItem(OPENROUTER_ENTRY);
+              setOpenRouterSaved(false);
+              setOpenRouterModels(null);
+            }}
+          />
+        </div>
+        {view !== "chat" && view !== "openrouter" && (
           <div className="pb-[max(2rem,env(safe-area-inset-bottom))]">
             {view === "marketplace" && <Marketplace />}
-            {view === "providers" && <ProvidersView s={s} onKey={openKey} />}
+            {view === "providers" && <ProvidersView s={s} onKey={openKey}
+              onOpenRouter={() => go("openrouter")} openRouterSaved={openRouterSaved} openRouterModels={openRouterModels} />}
             {view === "account" && <AccountView s={s} operatorToken={operatorToken} setOperatorToken={setOperatorToken} />}
           </div>
         )}

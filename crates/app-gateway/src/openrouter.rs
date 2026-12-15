@@ -1,7 +1,7 @@
 //! A personal, key-backed OpenRouter connection, separate from the free marketplace.
 
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{
     extract::State,
@@ -123,8 +123,8 @@ fn catalog(payload: &Value) -> Option<Vec<CatalogModel>> {
     Some(models)
 }
 
-fn chat_payload(model: &str, prompt: &str) -> Value {
-    json!({
+fn chat_payload(model: &str, prompt: &str, zdr_requested: bool) -> Value {
+    let mut body = json!({
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": 2048,
@@ -139,7 +139,11 @@ fn chat_payload(model: &str, prompt: &str) -> Value {
             {"id": "response-healing", "enabled": false},
             {"id": "context-compression", "enabled": false},
         ],
-    })
+    });
+    if zdr_requested {
+        body["provider"]["zdr"] = json!(true);
+    }
+    body
 }
 
 fn openrouter_key(headers: &HeaderMap) -> Result<String, GatewayError> {
@@ -225,6 +229,8 @@ pub(crate) async fn models(
 pub(crate) struct Prompt {
     model: String,
     prompt: String,
+    #[serde(default)]
+    zdr_requested: bool,
 }
 
 pub(crate) async fn chat(
@@ -252,7 +258,27 @@ pub(crate) async fn chat(
             "This model is not an available free chat model for your key".into(),
         ));
     }
-    let response = openrouter_json(&key, Some(&chat_payload(&input.model, prompt))).await?;
+    let started = Instant::now();
+    let response = openrouter_json(
+        &key,
+        Some(&chat_payload(&input.model, prompt, input.zdr_requested)),
+    )
+    .await?;
+    let result = chat_result(
+        &response,
+        &input.model,
+        input.zdr_requested,
+        started.elapsed().as_millis(),
+    )?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+
+fn chat_result(
+    response: &Value,
+    requested_model: &str,
+    zdr_requested: bool,
+    latency_ms: u128,
+) -> Result<Value, GatewayError> {
     let text = response
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
@@ -260,10 +286,24 @@ pub(crate) async fn chat(
         .ok_or_else(|| {
             GatewayError::UpstreamFailure("OpenRouter did not return a text reply".into())
         })?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"text": text})),
-    ))
+    let reported = |key: &str| {
+        response[key]
+            .as_str()
+            .filter(|value| !value.is_empty() && value.len() <= 200)
+    };
+    Ok(json!({
+        "text": text,
+        "receipt": {
+            "requested_model": requested_model,
+            "reported_model": reported("model"),
+            "reported_provider": reported("provider"),
+            "generation_id": reported("id"),
+            "prompt_tokens": response["usage"]["prompt_tokens"].as_u64(),
+            "completion_tokens": response["usage"]["completion_tokens"].as_u64(),
+            "latency_ms": latency_ms,
+            "zdr_requested": zdr_requested,
+        }
+    }))
 }
 
 #[cfg(test)]
@@ -302,7 +342,7 @@ mod tests {
 
     #[test]
     fn inference_uses_one_model_with_zero_price_caps_and_no_paid_plugins() {
-        let request = chat_payload("maker/model:free", "Hello");
+        let request = chat_payload("maker/model:free", "Hello", false);
         assert_eq!(request["model"], "maker/model:free");
         assert!(request.get("models").is_none());
         assert_eq!(request["provider"]["max_price"]["request"], "0");
@@ -312,5 +352,24 @@ mod tests {
             .unwrap()
             .iter()
             .any(|p| p["id"] == "web" && p["enabled"] == false));
+    }
+
+    #[test]
+    fn retention_routing_is_opt_in_and_receipt_preserves_missing_evidence() {
+        assert!(chat_payload("maker/model:free", "Hello", false)["provider"]
+            .get("zdr")
+            .is_none());
+        assert_eq!(
+            chat_payload("maker/model:free", "Hello", true)["provider"]["zdr"],
+            true
+        );
+        let response = json!({"model":"actual/model:free","id":"gen-1","choices":[{"message":{"content":"hello"}}]});
+        let result = chat_result(&response, "requested/model:free", true, 52).unwrap();
+        assert_eq!(result["receipt"]["requested_model"], "requested/model:free");
+        assert_eq!(result["receipt"]["reported_model"], "actual/model:free");
+        assert_eq!(result["receipt"]["reported_provider"], Value::Null);
+        assert_eq!(result["receipt"]["zdr_requested"], true);
+        assert_eq!(result["receipt"]["latency_ms"], 52);
+        assert!(result["receipt"].get("verified_no_retention").is_none());
     }
 }

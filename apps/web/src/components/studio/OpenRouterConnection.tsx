@@ -15,6 +15,17 @@ type Model = {
   output_per_million: number | null;
 };
 
+type Receipt = {
+  requested_model: string;
+  reported_model: string | null;
+  reported_provider: string | null;
+  generation_id: string | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  latency_ms: number;
+  zdr_requested: boolean;
+};
+
 const statusLabel = {
   free: "Free",
   paid: "Paid",
@@ -49,13 +60,19 @@ function showPrice(value: number | null) {
   return dollars.format(value);
 }
 
-export function OpenRouterConnection() {
+export function OpenRouterConnection({ saved, onConnection, onForget, onProviders }: {
+  saved: boolean;
+  onConnection: (count: number | null) => void;
+  onForget: () => void;
+  onProviders: () => void;
+}) {
   const [key, setKey] = useState("");
   const [models, setModels] = useState<Model[] | null>(null);
   const [selection, setSelection] = useState("");
   const [query, setQuery] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [messages, setMessages] = useState<{ prompt: string; reply: string; model: string }[]>([]);
+  const [messages, setMessages] = useState<{ prompt: string; reply: string; receipt: Receipt }[]>([]);
+  const [zdrRequested, setZdrRequested] = useState(false);
   const [busy, setBusy] = useState<"catalog" | "chat" | null>(null);
   const [error, setError] = useState("");
   const term = query.trim().toLowerCase();
@@ -72,11 +89,13 @@ export function OpenRouterConnection() {
     try {
       const { data } = await request<{ data: Model[] }>("models", key.trim());
       setModels(data);
+      onConnection(data.filter((model) => model.status === "free").length);
       setSelection((current) => data.some((model) => model.id === current && model.status === "free")
         ? current : data.find((model) => model.status === "free")?.id ?? "");
       setQuery("");
     } catch (err) {
       setModels(null);
+      onConnection(null);
       setError(err instanceof Error ? err.message : "Could not load models");
     } finally {
       setBusy(null);
@@ -90,8 +109,10 @@ export function OpenRouterConnection() {
     setBusy("chat");
     setError("");
     try {
-      const { text: reply } = await request<{ text: string }>("chat", key.trim(), { model: selected.id, prompt: text });
-      setMessages((current) => [...current, { prompt: text, reply, model: selected.name }]);
+      const { text: reply, receipt } = await request<{ text: string; receipt: Receipt }>("chat", key.trim(), {
+        model: selected.id, prompt: text, zdr_requested: zdrRequested,
+      });
+      setMessages((current) => [...current, { prompt: text, reply, receipt }]);
       setPrompt("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not get a reply");
@@ -104,7 +125,7 @@ export function OpenRouterConnection() {
     <Card>
       <CardHeader>
         <CardTitle>Connect OpenRouter</CardTitle>
-        <CardDescription>Paste your key to find chat models and prices for your account. No wallet or model ID needed.</CardDescription>
+        <CardDescription>Find models and prices for your account. A successful connection adds OpenRouter to Your providers.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-5">
         <form onSubmit={connect} className="grid gap-3">
@@ -117,22 +138,35 @@ export function OpenRouterConnection() {
                 setSelection("");
                 setMessages([]);
                 setError("");
+                onConnection(null);
               }} />
           </label>
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={!key.trim() || !!busy}>
               {busy === "catalog" ? "Finding models…" : models ? "Refresh models" : "Find models"}
             </Button>
-            {key && <Button type="button" variant="outline" disabled={!!busy} onClick={() => {
+            {(key || saved) && <Button type="button" variant="outline" disabled={!!busy} onClick={() => {
               setKey("");
               setModels(null);
               setSelection("");
               setMessages([]);
               setError("");
-            }}>Clear key</Button>}
+              onForget();
+            }}>Disconnect</Button>}
+            {models && <Button type="button" variant="ghost" onClick={onProviders}>Your providers</Button>}
           </div>
-          <p className="m-0 text-xs text-muted-foreground">This key stays in this panel and is used only for OpenRouter requests. It isn’t saved to your provider list.</p>
+          <p className="m-0 text-xs text-muted-foreground">The provider entry is saved in this browser. Your API key stays in memory; reload the page and you’ll need to reconnect.</p>
         </form>
+        <section aria-labelledby="openrouter-privacy" className="grid gap-2 rounded-lg border border-border p-4 text-sm">
+          <h2 id="openrouter-privacy" className="m-0 font-medium">Prompt privacy</h2>
+          <p className="m-0 text-muted-foreground">SunRoute forwards these prompts to OpenRouter and doesn’t save them to its database. OpenRouter and the serving provider apply their own policies. This connection has no independent retention audit.</p>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={zdrRequested} onChange={(event) => setZdrRequested(event.target.checked)} disabled={!!busy} />
+            Request zero-data-retention routing
+          </label>
+          <p className="m-0 text-xs text-muted-foreground">This asks OpenRouter to restrict the route. Your OpenRouter settings can still allow Safety Retention. If no route meets your settings, the request fails. A reply is not proof that the prompt was never stored.</p>
+          <a className="justify-self-start underline" href="https://openrouter.ai/docs/guides/features/zdr" target="_blank" rel="noreferrer">OpenRouter retention policy</a>
+        </section>
         {models && <form onSubmit={send} className="grid gap-3 border-t border-border pt-4">
           <p role="status" className="m-0 text-sm text-muted-foreground">
             {models.length} chat models found · {freeCount} free to select
@@ -167,8 +201,18 @@ export function OpenRouterConnection() {
           {messages.map((message, index) => (
             <div key={index} className="grid gap-2 border-t border-border pt-4">
               <p className="m-0 whitespace-pre-wrap break-words text-sm">{message.prompt}</p>
-              <span className="text-xs text-muted-foreground">{message.model} · OpenRouter</span>
               <MessageMarkdown>{message.reply}</MessageMarkdown>
+              <details className="rounded-lg border border-border p-3 text-sm">
+                <summary className="cursor-pointer font-medium">Request details · {message.receipt.latency_ms} ms upstream</summary>
+                <dl className="mb-0 mt-3 grid gap-2 text-muted-foreground">
+                  <div><dt className="inline font-medium text-foreground">Requested model: </dt><dd className="m-0 inline break-all">{message.receipt.requested_model}</dd></div>
+                  <div><dt className="inline font-medium text-foreground">Reported model: </dt><dd className="m-0 inline break-all">{message.receipt.reported_model ?? "Not reported"}</dd></div>
+                  <div><dt className="inline font-medium text-foreground">Reported serving provider: </dt><dd className="m-0 inline break-all">{message.receipt.reported_provider ?? "Not reported"}</dd></div>
+                  <div><dt className="inline font-medium text-foreground">Generation ID: </dt><dd className="m-0 inline break-all">{message.receipt.generation_id ?? "Not reported"}</dd></div>
+                  <div><dt className="inline font-medium text-foreground">Reported tokens: </dt><dd className="m-0 inline">{message.receipt.prompt_tokens ?? "—"} in / {message.receipt.completion_tokens ?? "—"} out</dd></div>
+                  <div><dt className="inline font-medium text-foreground">Zero-data-retention routing: </dt><dd className="m-0 inline">{message.receipt.zdr_requested ? "Requested from OpenRouter" : "Account defaults used"} · Not independently verified</dd></div>
+                </dl>
+              </details>
             </div>
           ))}
         </div>
