@@ -7,6 +7,7 @@ mod marketplace;
 mod openrouter;
 mod provider_connect;
 mod receipts;
+mod wallet_actions;
 pub mod secrets;
 pub mod proxy;
 pub mod studio_ui;
