@@ -270,8 +270,9 @@ pub(crate) async fn execute_marketplace_audit(
     state: &Arc<AppState>,
     req: RunAuditRequest,
 ) -> Result<AuditRunOutcome, GatewayError> {
-    let _permit = state.marketplace_slots.try_acquire()
-        .map_err(|_| GatewayError::RateLimited("Free inference is at capacity; try again shortly"))?;
+    let _permit = state.marketplace_slots.try_acquire().map_err(|_| {
+        GatewayError::RateLimited("Free inference is at capacity; try again shortly")
+    })?;
     execute_audit(state, req, AuditRoute::Marketplace).await
 }
 
@@ -290,12 +291,7 @@ async fn execute_audit(
     let audit_id = format!("audit_{}", Uuid::new_v4().simple());
     let canary_token = format!("cnry_{}", Uuid::new_v4().simple());
     let canary_trap_path = format!("/v1/canary/trap/{canary_token}");
-    let trap_url = format!(
-        "{}://{}{}",
-        "https",
-        state.brand().domain,
-        canary_trap_path
-    );
+    let trap_url = format!("{}://{}{}", "https", state.brand().domain, canary_trap_path);
     let challenge = VerificationChallenge::from_seed(&audit_id);
     let created_at = now_unix_ts();
 
@@ -303,14 +299,20 @@ async fn execute_audit(
         let db = state.db_mutex().lock().await;
         match mode {
             AuditRoute::Legacy if crate::marketplace::is_managed(&db, &provider_id)? => {
-                return Err(GatewayError::Unauthorized("Use the marketplace provider management view".into()));
+                return Err(GatewayError::Unauthorized(
+                    "Use the marketplace provider management view".into(),
+                ));
             }
             AuditRoute::Marketplace => {
                 app_providers::registry::select_declared_free_listing(
-                    &db, &format!("{provider_id}:{model_slug}"), false,
+                    &db,
+                    &format!("{provider_id}:{model_slug}"),
+                    false,
                 )?;
                 if state.resolve_operator_key(&provider_id).is_some() {
-                    return Err(GatewayError::InvalidRequest("Free listings cannot use gateway credentials".into()));
+                    return Err(GatewayError::InvalidRequest(
+                        "Free listings cannot use gateway credentials".into(),
+                    ));
                 }
                 let started = db.connection().execute(
                     "INSERT INTO marketplace_check_limits (provider_id, last_started_at) VALUES (?1, ?2)
@@ -319,7 +321,9 @@ async fn execute_audit(
                     params![provider_id, created_at, created_at - 60],
                 )?;
                 if started == 0 {
-                    return Err(GatewayError::RateLimited("Wait a minute before checking this provider again"));
+                    return Err(GatewayError::RateLimited(
+                        "Wait a minute before checking this provider again",
+                    ));
                 }
             }
             AuditRoute::Legacy => {}
@@ -368,11 +372,22 @@ async fn execute_audit(
     );
     let started = Instant::now();
     let upstream_res = match mode {
-        AuditRoute::Legacy => state.dispatch_upstream(&provider_id, &endpoint_url, &probe_body, false).await,
+        AuditRoute::Legacy => {
+            state
+                .dispatch_upstream(&provider_id, &endpoint_url, &probe_body, false)
+                .await
+        }
         AuditRoute::Marketplace => tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            state.upstream_transport().send_marketplace_completion(&provider_id, &endpoint_url, &probe_body, false),
-        ).await.unwrap_or_else(|_| Err("free upstream timed out".into())),
+            state.upstream_transport().send_marketplace_completion(
+                &provider_id,
+                &endpoint_url,
+                &probe_body,
+                false,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| Err("free upstream timed out".into())),
     };
     let latency_ms = (started.elapsed().as_millis() as i64).max(1);
 
@@ -526,7 +541,8 @@ async fn execute_audit(
         audit_id,
         provider_id,
         model_slug,
-        canary_trap_path: if matches!(mode, AuditRoute::Legacy) && state.brand().free_tier_demo_mode {
+        canary_trap_path: if matches!(mode, AuditRoute::Legacy) && state.brand().free_tier_demo_mode
+        {
             canary_trap_path
         } else {
             String::new()

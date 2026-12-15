@@ -51,6 +51,9 @@ pub enum GatewayError {
     #[error("{0}")]
     RateLimited(&'static str),
 
+    #[error("{0}")]
+    UpstreamRateLimited(String),
+
     #[error("invalid request: {0}")]
     InvalidRequest(String),
 
@@ -93,6 +96,9 @@ impl IntoResponse for GatewayError {
             ),
             Self::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "unauthorized", None),
             Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited", None),
+            Self::UpstreamRateLimited(_) => {
+                (StatusCode::TOO_MANY_REQUESTS, "upstream_rate_limited", None)
+            }
             Self::InvalidRequest(_) => (StatusCode::BAD_REQUEST, "invalid_request", None),
             Self::ReservationNotFound(_) => (StatusCode::NOT_FOUND, "reservation_not_found", None),
             Self::AlreadySettled(_) => (StatusCode::CONFLICT, "already_settled", None),

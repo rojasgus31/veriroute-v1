@@ -26,7 +26,8 @@ pub fn studio_build_dir() -> PathBuf {
 }
 
 fn fallback_redirect() -> Response {
-    let url = std::env::var("STUDIO_URL").unwrap_or_else(|_| "http://localhost:3000/studio".to_string());
+    let url =
+        std::env::var("STUDIO_URL").unwrap_or_else(|_| "http://localhost:3000/studio".to_string());
     Redirect::temporary(&url).into_response()
 }
 
@@ -122,6 +123,9 @@ mod tests {
         assert!(safe_static_path(".env").is_none());
         assert!(safe_static_path("chunks/.hidden.js").is_none());
         assert!(safe_static_path("").is_none());
-        assert_eq!(safe_static_path("chunks/app.js").unwrap(), PathBuf::from("chunks/app.js"));
+        assert_eq!(
+            safe_static_path("chunks/app.js").unwrap(),
+            PathBuf::from("chunks/app.js")
+        );
     }
 }

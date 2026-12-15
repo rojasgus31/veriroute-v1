@@ -1,7 +1,7 @@
 //! A personal, key-backed OpenRouter connection, separate from the free marketplace.
 
-use std::collections::HashSet;
-use std::sync::{Arc, LazyLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::{
@@ -27,7 +27,7 @@ static CLIENT: LazyLock<Result<reqwest::Client, reqwest::Error>> = LazyLock::new
         .build()
 });
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct CatalogModel {
     id: String,
     name: String,
@@ -164,14 +164,40 @@ enum OpenRouterRequest<'a> {
     Chat(&'a Value),
 }
 
-fn upstream_status_error(status: StatusCode, request: OpenRouterRequest<'_>) -> GatewayError {
+/// OpenRouter's own explanation from an error body, as one short plain-text line.
+fn upstream_detail(body: &[u8]) -> Option<String> {
+    let error = serde_json::from_slice::<Value>(body).ok()?;
+    let error = &error["error"];
+    let text = error["metadata"]["raw"]
+        .as_str()
+        .or_else(|| error["message"].as_str())?;
+    let line: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(240)
+        .collect();
+    (!line.is_empty()).then_some(line)
+}
+
+fn upstream_status_error(
+    status: StatusCode,
+    request: OpenRouterRequest<'_>,
+    detail: Option<String>,
+) -> GatewayError {
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => GatewayError::Unauthorized(
             "OpenRouter rejected this API key or account permissions".into(),
         ),
-        StatusCode::TOO_MANY_REQUESTS => GatewayError::RateLimited(
-            "OpenRouter is rate-limiting the request. Try again shortly or choose another free model.",
-        ),
+        StatusCode::TOO_MANY_REQUESTS => GatewayError::UpstreamRateLimited(match request {
+            OpenRouterRequest::Chat(_) => format!(
+                "OpenRouter rate-limited this free model: {}. Free models run on a shared free pool, so this is OpenRouter’s limit, not SunRoute’s. Try another free model or retry in a minute.",
+                detail.as_deref().unwrap_or("no reason given")
+            ),
+            _ => "OpenRouter rate-limited the model list request for your key. Wait a minute, then refresh the models.".into(),
+        }),
         StatusCode::NOT_FOUND => GatewayError::UpstreamFailure(match request {
             OpenRouterRequest::Chat(body) if body["provider"]["zdr"] == true =>
                 "OpenRouter found no free route for this model with your retention settings. SunRoute kept your retention requirement. Choose another eligible model or review your OpenRouter privacy settings.",
@@ -208,7 +234,11 @@ async fn openrouter_json(
     };
     let response = request.send().await.map_err(|_| unavailable())?;
     if !response.status().is_success() {
-        return Err(upstream_status_error(response.status(), operation));
+        let status = response.status();
+        // Only the start of an error body is needed to explain the failure.
+        let body = response.bytes().await.unwrap_or_default();
+        let detail = upstream_detail(&body[..body.len().min(16 * 1024)]);
+        return Err(upstream_status_error(status, operation, detail));
     }
     let mut chunks = response.bytes_stream();
     let mut bytes = BytesMut::new();
@@ -251,10 +281,37 @@ fn restrict_to_retention_routes(
     Ok(())
 }
 
+const CATALOG_TTL: Duration = Duration::from_secs(60);
+
+type CatalogCache = Mutex<HashMap<(String, bool), (Instant, Vec<CatalogModel>)>>;
+static CATALOGS: LazyLock<CatalogCache> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Chat checks eligibility against a catalog fetched in the last minute, so sending a prompt
+/// doesn't spend the key's request quota on re-listing models. Explicit refreshes always fetch.
 async fn account_catalog(
     key: &str,
     zdr_requested: bool,
+    refresh: bool,
 ) -> Result<Vec<CatalogModel>, GatewayError> {
+    let cache_key = (crate::hash_api_key(key), zdr_requested);
+    if !refresh {
+        let cache = CATALOGS.lock().expect("catalog cache lock poisoned");
+        if let Some((fetched, models)) = cache.get(&cache_key) {
+            if fetched.elapsed() < CATALOG_TTL {
+                return Ok(models.clone());
+            }
+        }
+    }
+    let models = fetch_catalog(key, zdr_requested).await?;
+    let mut cache = CATALOGS.lock().expect("catalog cache lock poisoned");
+    cache.retain(|_, (fetched, _)| fetched.elapsed() < CATALOG_TTL);
+    if cache.len() < 64 {
+        cache.insert(cache_key, (Instant::now(), models.clone()));
+    }
+    Ok(models)
+}
+
+async fn fetch_catalog(key: &str, zdr_requested: bool) -> Result<Vec<CatalogModel>, GatewayError> {
     let mut models = catalog(&openrouter_json(key, OpenRouterRequest::AccountCatalog).await?)
         .ok_or_else(|| {
             GatewayError::UpstreamFailure("OpenRouter did not return a model catalog".into())
@@ -283,7 +340,7 @@ pub(crate) async fn models(
         .marketplace_slots
         .try_acquire()
         .map_err(|_| GatewayError::RateLimited("Too many connections; try again shortly"))?;
-    let models = account_catalog(&key, options.zdr).await?;
+    let models = account_catalog(&key, options.zdr, true).await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({"data": models})),
@@ -314,7 +371,7 @@ pub(crate) async fn chat(
         .marketplace_slots
         .try_acquire()
         .map_err(|_| GatewayError::RateLimited("Too many connections; try again shortly"))?;
-    let models = account_catalog(&key, input.zdr_requested).await?;
+    let models = account_catalog(&key, input.zdr_requested, false).await?;
     if !models
         .iter()
         .any(|model| model.id == input.model && model.status == "free")
@@ -443,6 +500,31 @@ mod tests {
     }
 
     #[test]
+    fn rate_limit_messages_say_which_request_was_limited_and_why() {
+        let body = br#"{"error":{"message":"Provider returned error","code":429,"metadata":{"raw":"google/gemma:free is temporarily rate-limited upstream.\nRetry shortly"}}}"#;
+        let detail = upstream_detail(body).unwrap();
+        assert!(detail.contains("temporarily rate-limited upstream"));
+        assert!(!detail.contains('\n'));
+        let payload = chat_payload("google/gemma:free", "hi", false);
+        let chat = upstream_status_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            OpenRouterRequest::Chat(&payload),
+            Some(detail),
+        )
+        .to_string();
+        assert!(chat.contains("temporarily rate-limited upstream"));
+        assert!(chat.contains("shared free pool"));
+        let list = upstream_status_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            OpenRouterRequest::AccountCatalog,
+            None,
+        )
+        .to_string();
+        assert!(list.contains("model list"));
+        assert!(upstream_detail(b"<html>").is_none());
+    }
+
+    #[test]
     fn retention_catalog_and_missing_route_keep_the_requested_policy() {
         let rows = json!({"data": [
             {"id":"test/with-route:free","pricing":{"prompt":"0","completion":"0"}},
@@ -483,6 +565,7 @@ mod tests {
         let error = upstream_status_error(
             StatusCode::NOT_FOUND,
             OpenRouterRequest::Chat(&chat_payload("test/no-route:free", "hi", true)),
+            None,
         );
         assert!(error
             .to_string()

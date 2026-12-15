@@ -109,7 +109,9 @@ pub async fn static_asset_handler(AxumPath(asset_path): AxumPath<String>) -> Res
         .unwrap_or_else(|| Path::new("."));
 
     let mut search_candidates = vec![
-        workspace_root.join("apps/web/public/assets").join(&rel_path),
+        workspace_root
+            .join("apps/web/public/assets")
+            .join(&rel_path),
         workspace_root
             .join(".agents/skills/design-taste-frontend/assets")
             .join(&rel_path),
@@ -312,14 +314,20 @@ pub async fn issue_demo_key_handler(
     Json(req): Json<DemoKeyRequest>,
 ) -> Result<Json<Value>, GatewayError> {
     let live = !state.brand().free_tier_demo_mode;
-    let wallet_input = req.owner_wallet.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let wallet_input = req
+        .owner_wallet
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let (owner_wallet, balance_micros, prefix) = if live {
         state.require_operator(&headers)?;
         let wallet = wallet_input.ok_or_else(|| {
             GatewayError::InvalidRequest("owner_wallet is required in live mode".into())
         })?;
         if bs58::decode(wallet).into_vec().map(|b| b.len()) != Ok(32) {
-            return Err(GatewayError::InvalidRequest("owner_wallet is not a Solana address".into()));
+            return Err(GatewayError::InvalidRequest(
+                "owner_wallet is not a Solana address".into(),
+            ));
         }
         // shortcut: operator-granted test credit from env; replace with verified Devnet payments.
         let usd: f64 = std::env::var("SUNROUTE_STARTER_CREDIT_USD")
@@ -327,7 +335,11 @@ pub async fn issue_demo_key_handler(
             .and_then(|v| v.parse().ok())
             .filter(|v: &f64| (0.0..=100.0).contains(v))
             .unwrap_or(0.5);
-        (wallet.to_string(), (usd * 1_000_000.0).round() as i64, "vr_live")
+        (
+            wallet.to_string(),
+            (usd * 1_000_000.0).round() as i64,
+            "vr_live",
+        )
     } else {
         let wallet = wallet_input.unwrap_or("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
         (wallet.to_string(), 500_000, "vr_demo")

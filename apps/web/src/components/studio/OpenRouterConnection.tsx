@@ -240,6 +240,7 @@ export function OpenRouterConnection({ mode, saved, onConnection, onForget, onCh
         {models && <form onSubmit={send} className="grid gap-3 border-t border-border pt-4">
           <p role="status" className="m-0 text-sm text-muted-foreground">
             {models.length} chat models found · {freeCount} free to select
+            {zdrRequested && ` · ${models.filter((model) => model.status === "retention_unavailable").length} free models hidden because their free endpoint may keep prompts. Turn off retention routing to use them.`}
           </p>
           <label className="grid gap-2 text-sm">Search models
             <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by model or provider" />
