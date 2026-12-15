@@ -24,6 +24,7 @@ export interface Model {
   provider_name: string;
   price_micros_per_million: number;
   trust_score: number;
+  supports_zero_retention?: boolean;
   ready?: boolean;
 }
 
@@ -296,6 +297,7 @@ export function useStudio() {
     const text = prompt.trim();
     if (!text || sending || !selectedModel) return;
     const model = selectedModel;
+    const selected = models.find((m) => m.id === model);
     setMessages((m) => [...m, { id: newId(), role: "user", text }]);
     setSending(true);
     try {
@@ -305,7 +307,7 @@ export function useStudio() {
           headers: authJson(apiKey),
           body: JSON.stringify({
             model,
-            zero_retention: true,
+            zero_retention: selected?.supports_zero_retention === true,
             messages: [{ role: "user", content: text }],
           }),
         });

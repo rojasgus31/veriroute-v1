@@ -518,13 +518,29 @@ fn describe_upstream_refusal(
         return GatewayError::InvalidRequest(message);
     }
     let reason = match payload {
-        UpstreamPayload::Bytes(bytes) => String::from_utf8_lossy(bytes)
+        UpstreamPayload::Bytes(bytes) => serde_json::from_slice::<Value>(bytes)
+            .ok()
+            .and_then(|v| {
+                v["error"]["metadata"]["raw"]
+                    .as_str()
+                    .or_else(|| v["error"]["message"].as_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" "),
         UpstreamPayload::Stream(_) => String::new(),
     };
     let reason: String = reason.chars().take(200).collect();
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        let message = if reason.is_empty() {
+            format!("{provider_name} rate-limited this request (HTTP 429). Try another model or retry in a minute.")
+        } else {
+            format!("{provider_name} rate-limited this request (HTTP 429): {reason}")
+        };
+        return GatewayError::UpstreamRateLimited(message);
+    }
     let message = if reason.is_empty() {
         format!("{provider_name} returned HTTP {}", status.as_u16())
     } else {
@@ -2306,6 +2322,9 @@ async fn chat_completion(
             Value::String(route.upstream_model_id.clone()),
         );
         obj.remove("zero_retention");
+        if route.upstream_model_id.starts_with("z-ai/glm-") && !obj.contains_key("reasoning") {
+            obj.insert("reasoning".to_string(), json!({"effort": "low"}));
+        }
     }
 
     let upstream_result = state
@@ -2362,6 +2381,40 @@ async fn chat_completion(
     match upstream_resp.payload {
         UpstreamPayload::Bytes(resp_bytes) => {
             let parsed_json: Value = serde_json::from_slice(&resp_bytes).unwrap_or(Value::Null);
+            if parsed_json.get("error").is_some_and(|e| !e.is_null())
+                && parsed_json.get("choices").is_none()
+            {
+                let err_code = parsed_json["error"]["code"]
+                    .as_u64()
+                    .or_else(|| parsed_json["error"]["code"].as_str()?.parse::<u64>().ok());
+                let synthetic_status = match err_code {
+                    Some(401) => StatusCode::UNAUTHORIZED,
+                    Some(403) => StatusCode::FORBIDDEN,
+                    Some(404) => StatusCode::NOT_FOUND,
+                    Some(429) => StatusCode::TOO_MANY_REQUESTS,
+                    Some(c) if (400..=599).contains(&c) => {
+                        StatusCode::from_u16(c as u16).unwrap_or(StatusCode::BAD_GATEWAY)
+                    }
+                    _ => StatusCode::BAD_GATEWAY,
+                };
+                let db = state.db.lock().await;
+                let _ = settle_reservation_for_provider(
+                    &db,
+                    &reservation_id,
+                    0,
+                    fee_bps,
+                    Some(&route.provider_id),
+                    state.solana_cfg.treasury_wallet.as_deref(),
+                    now_unix_ts(),
+                );
+                return Err(describe_upstream_refusal(
+                    &state,
+                    &route.provider_id,
+                    &route.provider_name,
+                    synthetic_status,
+                    &UpstreamPayload::Bytes(resp_bytes),
+                ));
+            }
             let total_tokens = parsed_json
                 .get("usage")
                 .and_then(|u| u.get("total_tokens"))

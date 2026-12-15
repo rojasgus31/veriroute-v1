@@ -61,6 +61,11 @@ pub(crate) fn parse_models(preset_key: &str, body: &Value) -> Vec<DiscoveredMode
         {
             continue;
         }
+        if preset_key == "openrouter"
+            && crate::openrouter::is_non_chat_embedding_model(id, &item["architecture"])
+        {
+            continue;
+        }
         let name = item
             .get("name")
             .and_then(Value::as_str)
@@ -70,8 +75,21 @@ pub(crate) fn parse_models(preset_key: &str, body: &Value) -> Vec<DiscoveredMode
             .to_string();
         let free = if preset_key == "openrouter" {
             item.get("pricing").and_then(Value::as_object).map(|p| {
-                let zero = |field: &str| p.get(field).and_then(Value::as_str) == Some("0");
-                zero("prompt") && zero("completion")
+                let is_zero = |field: &str| {
+                    p.get(field)
+                        .and_then(Value::as_str)
+                        .is_some_and(crate::openrouter::zero_price)
+                };
+                let no_extra_fees = p.iter().all(|(k, v)| match k.as_str() {
+                    "discount" => v.as_f64().is_none_or(|d| d == 0.0),
+                    "overrides" => v.as_array().is_none_or(Vec::is_empty),
+                    _ => v
+                        .as_str()
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .is_some_and(|n| n == 0.0 && crate::openrouter::zero_price(v.as_str().unwrap_or(""))),
+                });
+                let documented_free = id.ends_with(":free") || id == "openrouter/free";
+                documented_free && is_zero("prompt") && is_zero("completion") && no_extra_fees
             })
         } else {
             None
@@ -411,5 +429,26 @@ mod tests {
             .map(|m| m.id)
             .collect();
         assert_eq!(ids, ["dup", "ünï/cødé:1"]);
+    }
+
+    #[test]
+    fn openrouter_excludes_embeddings_and_does_not_mark_paid_routers_or_fee_models_free() {
+        let body = json!({"data": [
+            {"id": "nvidia/nemotron-3.5-embed-8b:free", "name": "Embed 8B", "pricing": {"prompt": "0", "completion": "0"}},
+            {"id": "openrouter/auto", "name": "Auto Router", "pricing": {"prompt": "0", "completion": "0"}},
+            {"id": "maker/request-fee:free", "name": "Req Fee", "pricing": {"prompt": "0", "completion": "0", "request": "0.01"}},
+            {"id": "openrouter/free", "name": "Free Router", "pricing": {"prompt": "0.0", "completion": "0.00"}},
+            {"id": "z-ai/glm-5.3:free", "name": "GLM 5.3 Free", "pricing": {"prompt": "0", "completion": "0"}}
+        ]});
+        let models = parse_models("openrouter", &body);
+        assert!(
+            !models.iter().any(|m| m.id.contains("embed")),
+            "embedding models must not appear in chat connect list"
+        );
+        let free_of = |id: &str| models.iter().find(|m| m.id == id).unwrap().free;
+        assert_eq!(free_of("openrouter/free"), Some(true));
+        assert_eq!(free_of("z-ai/glm-5.3:free"), Some(true));
+        assert_eq!(free_of("openrouter/auto"), Some(false));
+        assert_eq!(free_of("maker/request-fee:free"), Some(false));
     }
 }

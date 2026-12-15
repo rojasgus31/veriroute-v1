@@ -1210,3 +1210,98 @@ mod marketplace_receipts {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 }
+
+#[tokio::test]
+async fn gateway_chat_preserves_429_status_and_rejects_http_200_inbody_openrouter_errors_with_full_refund() {
+    let mock_upstream = Router::new().route(
+        "/api/v1/chat/completions",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            let model = body.get("model").and_then(|v| v.as_str()).unwrap_or("");
+            if model == "z-ai/glm-5.3:free" {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(serde_json::json!({
+                        "error": {
+                            "code": 429,
+                            "message": "Provider returned error",
+                            "metadata": {"raw": "z-ai/glm-5.3:free is temporarily rate-limited upstream."}
+                        }
+                    })),
+                )
+                    .into_response();
+            }
+            // OpenRouter HTTP 200 OK mid-flight provider error body (no `choices` array!)
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "error": {
+                        "code": 429,
+                        "message": "Provider overloaded after accepting stream"
+                    }
+                })),
+            )
+                .into_response()
+        }),
+    );
+
+    let db = Database::open_in_memory().unwrap();
+    let cfg = get_brand_config_from_map(&HashMap::new());
+    app_providers::seed_database(&db, &cfg).unwrap();
+    let raw_key = "vr_gateway_or_test_key";
+    db.insert_api_key(&ApiKeyRow {
+        id: "key_or_gw_1".to_string(),
+        key_hash: hash_api_key(raw_key),
+        owner_wallet: "11111111111111111111111111111111".to_string(),
+        balance_micros: 500_000,
+        created_at: 1_764_800_000,
+    })
+    .unwrap();
+
+    let state = Arc::new(AppState::with_mock_upstream(cfg, db, mock_upstream));
+    state.set_provider_key("seed_openrouter_free", "sk-or-v1-gateway-test");
+    let gw_router = build_router(state.clone());
+
+    // 1) HTTP 429 from OpenRouter must surface as 429 Too Many Requests (not 502 Bad Gateway!)
+    let res_429 = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "model": "glm-5.3-free",
+                    "messages": [{"role": "user", "content": "hello"}]
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res_429.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // 2) HTTP 200 OK with `{"error": {"code": 429, ...}}` must NOT return 200 OK "(empty response)"
+    let res_inbody = dispatch_request(
+        &gw_router,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header(header::AUTHORIZATION, format!("Bearer {raw_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "model": "gemma-4-31b-free",
+                    "messages": [{"role": "user", "content": "hello"}]
+                }))
+                .unwrap(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res_inbody.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        state.available_balance_micros("key_or_gw_1").await.unwrap(),
+        500_000
+    );
+}

@@ -245,6 +245,14 @@ pub fn build_provider_aware_challenge_probe(
     if !is_gemini {
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("seed".to_string(), json!(42));
+            let lower = upstream_model_id.to_ascii_lowercase();
+            if provider_id == "seed_openrouter_free"
+                || provider_id == "openrouter-free"
+                || lower.starts_with("z-ai/glm-")
+                || lower.ends_with(":free")
+            {
+                obj.insert("reasoning".to_string(), json!({"effort": "low"}));
+            }
         }
     }
 
@@ -778,5 +786,9 @@ mod probe_budget_tests {
         }
         let legacy = build_canary_and_fingerprint_probe("https://t.test/x", "z-ai/glm-5.3:free");
         assert_eq!(legacy["max_tokens"], 1024);
+        assert_eq!(
+            legacy["reasoning"]["effort"], "low",
+            "mandatory-max reasoning free models must cap probe effort to low so 1024 tokens are not starved"
+        );
     }
 }

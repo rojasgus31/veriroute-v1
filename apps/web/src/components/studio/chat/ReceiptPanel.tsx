@@ -150,10 +150,22 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
       <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2.5 font-medium">
         <ShieldCheckIcon className="size-4 text-primary" aria-hidden />
         Receipt · {details.latency_ms} ms upstream
+        {details.rate_limit_fallback_from && (
+          <span className="ml-auto rounded bg-muted px-2 py-0.5 text-xs font-normal text-muted-foreground">
+            Fallback → {details.reported_model ?? "backup free model"}
+          </span>
+        )}
       </summary>
       <dl className="m-0 border-t border-border">
         <Row label="Requested model"><span className="font-mono">{details.requested_model}</span></Row>
-        <Row label="Reported model">{details.reported_model ?? "Not reported"}</Row>
+        <Row label="Reported model">
+          {details.reported_model ?? "Not reported"}
+          {details.rate_limit_fallback_from && (
+            <span className="block text-xs text-muted-foreground">
+              Routed to this free model automatically because {details.rate_limit_fallback_from} was rate-limited upstream.
+            </span>
+          )}
+        </Row>
         <Row label="Reported provider">{details.reported_provider ?? "Not reported"}</Row>
         <Row label="Tokens reported">{details.prompt_tokens ?? "—"} in / {details.completion_tokens ?? "—"} out</Row>
         <Row label="Privacy">

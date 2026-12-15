@@ -458,3 +458,138 @@ async fn connect_registers_groq_when_the_seeded_provider_is_absent() {
         Some(KEY)
     );
 }
+
+#[tokio::test]
+async fn connected_openrouter_free_model_routes_cleanly_through_gateway_chat() {
+    use axum::routing::post as axum_post;
+
+    let upstream_router = Router::new()
+        .route(
+            "/api/v1/key",
+            get(|| async { Json(json!({"data": {"label": "or-key"}})) }),
+        )
+        .route(
+            "/api/v1/models",
+            get(|| async {
+                Json(json!({"data": [
+                    {"id": "z-ai/glm-5.3:free", "name": "GLM 5.3 Free", "pricing": {"prompt": "0", "completion": "0"}},
+                    {"id": "qwen/qwen3-coder:free", "name": "Qwen3 Coder Free", "pricing": {"prompt": "0", "completion": "0"}}
+                ]}))
+            }),
+        )
+        .route(
+            "/api/v1/chat/completions",
+            axum_post(|Json(body): Json<Value>| async move {
+                let model = body["model"].as_str().unwrap_or("");
+                if model == "z-ai/glm-5.3:free" {
+                    assert_eq!(
+                        body["reasoning"]["effort"], "low",
+                        "gateway must cap z-ai/glm-5.3:free reasoning effort to low"
+                    );
+                }
+                Json(json!({
+                    "id": "cmpl-or-1",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": format!("OpenRouter reply from {model}")}}],
+                    "usage": {"total_tokens": 18}
+                }))
+            }),
+        );
+
+    let (_state, app) = gateway(upstream_router);
+    let (status, body) = post(
+        &app,
+        "/v1/providers/connect",
+        json!({
+            "provider": "openrouter",
+            "api_key": KEY,
+            "models": ["z-ai/glm-5.3:free", "qwen/qwen3-coder:free"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, session_body) = post(&app, "/v1/demo/issue-key", json!({})).await;
+    let session_key = serde_json::from_str::<Value>(&session_body).unwrap()["api_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let models_res = dispatch_request(
+        &app,
+        Request::get("/v1/models").body(Body::empty()).unwrap(),
+    )
+    .await;
+    let models_json: Value = serde_json::from_slice(
+        &to_bytes(models_res.into_body(), 1 << 20).await.unwrap(),
+    )
+    .unwrap();
+
+    // 1) Newly connected unseeded model (`supports_zero_retention: false`) routes cleanly when
+    // Studio sends `zero_retention: selected.supports_zero_retention === true` (false).
+    let newly_added = models_json["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "qwen/qwen3-coder:free")
+        .expect("newly connected OpenRouter model must appear in /v1/models");
+    let new_zero_ret = newly_added["supports_zero_retention"].as_bool() == Some(true);
+    assert!(!new_zero_ret);
+
+    let chat_new = dispatch_request(
+        &app,
+        Request::post("/v1/chat/completions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {session_key}"))
+            .body(Body::from(
+                json!({
+                    "model": "qwen/qwen3-coder:free",
+                    "zero_retention": new_zero_ret,
+                    "messages": [{"role": "user", "content": "Hello Qwen3"}]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(chat_new.status(), StatusCode::OK);
+    let chat_new_json: Value =
+        serde_json::from_slice(&to_bytes(chat_new.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(
+        chat_new_json["choices"][0]["message"]["content"],
+        "OpenRouter reply from qwen/qwen3-coder:free"
+    );
+
+    // 2) Retained seeded model (`glm-5.3-free` -> `z-ai/glm-5.3:free`) routes with `reasoning.effort = "low"`.
+    let seeded_glm = models_json["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "glm-5.3-free")
+        .expect("seeded glm-5.3-free must remain in /v1/models");
+    let glm_zero_ret = seeded_glm["supports_zero_retention"].as_bool() == Some(true);
+    assert!(glm_zero_ret);
+
+    let chat_glm = dispatch_request(
+        &app,
+        Request::post("/v1/chat/completions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {session_key}"))
+            .body(Body::from(
+                json!({
+                    "model": "glm-5.3-free",
+                    "zero_retention": glm_zero_ret,
+                    "messages": [{"role": "user", "content": "Hello GLM"}]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(chat_glm.status(), StatusCode::OK);
+    let chat_glm_json: Value =
+        serde_json::from_slice(&to_bytes(chat_glm.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(
+        chat_glm_json["choices"][0]["message"]["content"],
+        "OpenRouter reply from z-ai/glm-5.3:free"
+    );
+}

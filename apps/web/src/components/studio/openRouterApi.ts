@@ -21,6 +21,7 @@ export interface ReplyDetails {
   completion_tokens: number | null;
   latency_ms: number;
   zdr_requested: boolean;
+  rate_limit_fallback_from?: string | null;
 }
 
 export interface ReceiptFacts {
