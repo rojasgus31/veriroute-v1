@@ -603,8 +603,11 @@ impl AppState {
         upstream: Arc<dyn UpstreamTransport>,
     ) -> Self {
         let authority_signer = Arc::new(
-            LocalKeypairSigner::from_env_or_dev_default()
-                .unwrap_or_else(|_| LocalKeypairSigner::from_seed([0x56; 32])),
+            LocalKeypairSigner::from_env_or_dev_default().unwrap_or_else(|_| {
+                // An unusable configured seed falls back to the public dev seed, flagged as such.
+                LocalKeypairSigner::from_optional_seed_hex(None)
+                    .expect("the built-in development seed is valid")
+            }),
         );
         Self {
             brand,

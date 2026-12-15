@@ -28,17 +28,32 @@ static CLIENT: LazyLock<Result<reqwest::Client, reqwest::Error>> = LazyLock::new
 });
 
 #[derive(Clone, Serialize)]
-struct CatalogModel {
-    id: String,
+pub(crate) struct CatalogModel {
+    pub(crate) id: String,
     name: String,
     input_per_million: Option<f64>,
     output_per_million: Option<f64>,
-    status: &'static str,
+    pub(crate) status: &'static str,
     /// Whether OpenRouter lists a healthy zero-priced zero-retention endpoint for this exact
     /// model: `listed`, `degraded`, `none`, or `unknown` when the list was unavailable.
-    retention_route: &'static str,
+    pub(crate) retention_route: &'static str,
     /// OpenRouter flags the zero-retention endpoint as one that may keep prompts to prevent abuse.
-    safety_retention: Option<bool>,
+    pub(crate) safety_retention: Option<bool>,
+}
+
+#[cfg(test)]
+impl CatalogModel {
+    pub(crate) fn for_test(id: &str, route: &'static str, safety: Option<bool>) -> Self {
+        Self {
+            id: id.to_string(),
+            name: id.to_string(),
+            input_per_million: Some(0.0),
+            output_per_million: Some(0.0),
+            status: "free",
+            retention_route: route,
+            safety_retention: safety,
+        }
+    }
 }
 
 fn zero_price(value: &str) -> bool {
@@ -454,6 +469,40 @@ pub(crate) struct Prompt {
     prompt: String,
     #[serde(default)]
     zdr_requested: bool,
+    /// The connected wallet, recorded in the receipt as a claim. Optional.
+    #[serde(default)]
+    wallet: Option<String>,
+}
+
+/// What OpenRouter reported about a reply. Anything it omitted stays `None`.
+struct ReplyFacts {
+    text: String,
+    reported_model: Option<String>,
+    reported_provider: Option<String>,
+    generation_id: Option<String>,
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+}
+
+fn reply_facts(response: &Value) -> Option<ReplyFacts> {
+    let text = response
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())?;
+    let reported = |key: &str| {
+        response[key]
+            .as_str()
+            .filter(|value| !value.is_empty() && value.len() <= 200)
+            .map(str::to_owned)
+    };
+    Some(ReplyFacts {
+        text: text.to_owned(),
+        reported_model: reported("model"),
+        reported_provider: reported("provider"),
+        generation_id: reported("id"),
+        prompt_tokens: response["usage"]["prompt_tokens"].as_u64(),
+        completion_tokens: response["usage"]["completion_tokens"].as_u64(),
+    })
 }
 
 pub(crate) async fn chat(
@@ -468,6 +517,8 @@ pub(crate) async fn chat(
             "Enter a prompt up to 16,000 bytes".into(),
         ));
     }
+    // A bad wallet is rejected before any model call is spent on it.
+    let wallet = crate::receipts::validate_wallet(input.wallet.as_deref())?;
     let _permit = state
         .marketplace_slots
         .try_acquire()
@@ -491,12 +542,37 @@ pub(crate) async fn chat(
         openrouter_json(&key, OpenRouterRequest::Chat(&payload))
     })
     .await?;
-    let result = chat_result(
-        &response,
-        &input.model,
-        input.zdr_requested,
-        started.elapsed().as_millis(),
-    )?;
+    let latency_ms = started.elapsed().as_millis();
+    let mut result = chat_result(&response, &input.model, input.zdr_requested, latency_ms)?;
+    // `chat_result` already proved the reply has text, so the facts are present.
+    if let Some(facts) = reply_facts(&response) {
+        let privacy = crate::receipts::openrouter_privacy(
+            input.zdr_requested,
+            models.iter().find(|model| model.id == input.model),
+        );
+        let issued = crate::receipts::issue_receipt(
+            &state,
+            crate::receipts::ReceiptInput {
+                source: app_solana::ReceiptSource::OpenrouterPersonal,
+                requested_model: &input.model,
+                reported_model: facts.reported_model,
+                reported_provider: facts.reported_provider,
+                generation_id: facts.generation_id,
+                prompt_tokens: facts.prompt_tokens,
+                completion_tokens: facts.completion_tokens,
+                latency_ms: u64::try_from(latency_ms).unwrap_or(u64::MAX),
+                privacy,
+                wallet: wallet.as_deref(),
+                prompt,
+                reply: &facts.text,
+            },
+        );
+        // A signing failure must not lose a reply the user already waited for.
+        match issued {
+            Ok(issued) => result["signed_receipt"] = json!(issued),
+            Err(error) => eprintln!("could not issue a receipt: {error}"),
+        }
+    }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
 }
 
@@ -795,5 +871,37 @@ mod retention_tests {
         assert_eq!(by_id(&models, "t/a:free").safety_retention, Some(true));
         assert_eq!(by_id(&models, "t/c:free").safety_retention, Some(false));
         assert_eq!(by_id(&models, "t/b:free").safety_retention, None);
+    }
+}
+
+#[cfg(test)]
+mod reply_fact_tests {
+    use super::*;
+
+    #[test]
+    fn reply_facts_read_what_openrouter_reported_and_keep_gaps_null() {
+        let full = json!({
+            "id": "gen-9", "model": "actual/model:free", "provider": "Google",
+            "usage": {"prompt_tokens": 4, "completion_tokens": 11},
+            "choices": [{"message": {"content": "hello"}}]
+        });
+        let facts = reply_facts(&full).unwrap();
+        assert_eq!(facts.text, "hello");
+        assert_eq!(facts.reported_model.as_deref(), Some("actual/model:free"));
+        assert_eq!(facts.reported_provider.as_deref(), Some("Google"));
+        assert_eq!(facts.generation_id.as_deref(), Some("gen-9"));
+        assert_eq!(
+            (facts.prompt_tokens, facts.completion_tokens),
+            (Some(4), Some(11))
+        );
+
+        let sparse = json!({"choices": [{"message": {"content": "hi"}}]});
+        let facts = reply_facts(&sparse).unwrap();
+        assert!(facts.reported_model.is_none() && facts.generation_id.is_none());
+        assert!(facts.prompt_tokens.is_none());
+
+        let long = json!({"model": "x".repeat(201), "choices": [{"message": {"content": "hi"}}]});
+        assert!(reply_facts(&long).unwrap().reported_model.is_none());
+        assert!(reply_facts(&json!({"choices": []})).is_none());
     }
 }
