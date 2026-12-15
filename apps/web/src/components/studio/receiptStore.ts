@@ -1,4 +1,4 @@
-import type { SignedReceipt } from "./openRouterApi";
+import type { IssuedReceipt, SignedReceipt } from "./openRouterApi";
 
 /**
  * Keeps signed receipts in this browser so an anchor survives a reload. Only the receipt is stored:
@@ -34,8 +34,18 @@ export function saveReceipt(receipt: SignedReceipt) {
   write([merged, ...listReceipts().filter((r) => r.payload.receipt_id !== id)]);
 }
 
-export function setAnchorSignature(receiptId: string, signature: string) {
-  write(listReceipts().map((r) => (r.payload.receipt_id === receiptId ? { ...r, anchor_signature: signature } : r)));
+/** Records the anchor. A receipt that is not stored yet is saved with the signature. Returns whether it was saved. */
+export function setAnchorSignature(receipt: SignedReceipt, signature: string): boolean {
+  const id = receipt.payload.receipt_id;
+  const stored = listReceipts();
+  const next = { ...(stored.find((r) => r.payload.receipt_id === id) ?? receipt), anchor_signature: signature };
+  write([next, ...stored.filter((r) => r.payload.receipt_id !== id)]);
+  return listReceipts().some((r) => r.payload.receipt_id === id && r.anchor_signature === signature);
+}
+
+/** The one export shape: the receipt and the two salts that open its commitments. */
+export function exportIssued(issued: IssuedReceipt, receipt: SignedReceipt = issued.receipt): string {
+  return JSON.stringify({ ...issued, receipt }, null, 2);
 }
 
 /** The stored receipt as JSON text, or null when it is not stored. */

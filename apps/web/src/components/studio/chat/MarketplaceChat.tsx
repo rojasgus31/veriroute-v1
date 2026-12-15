@@ -8,18 +8,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "../parts";
-import { marketplaceApi } from "../marketplaceApi";
+import { MarketplaceError, clearSession, marketplaceApi, startMarketplaceSession, type Listing } from "../marketplaceApi";
 import type { IssuedReceipt, ReplyDetails } from "../openRouterApi";
 import type { ChatItem } from "../useStudio";
 import { ChatSurface } from "./ChatView";
 
-type Session = { api_key: string; expires_at: number };
-type Listing = {
-  id: string;
-  model_slug: string;
-  provider_name: string;
-  price_basis: "provider_declared_free" | "verified_free";
-};
 type Reply = {
   model?: string;
   choices?: { message?: { content?: string } }[];
@@ -27,19 +20,8 @@ type Reply = {
   signed_receipt?: IssuedReceipt;
 };
 
-const SESSION_STORAGE = "sunroute_marketplace_session";
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const basisLabel = (l: Listing) => (l.price_basis === "verified_free" ? "Independently verified free" : "Provider-declared free");
-
-function savedSession(): Session | null {
-  try {
-    const saved = JSON.parse(window.sessionStorage.getItem(SESSION_STORAGE) || "null") as Session | null;
-    return saved && saved.expires_at > Date.now() / 1000 ? saved : null;
-  } catch {
-    window.sessionStorage.removeItem(SESSION_STORAGE);
-    return null;
-  }
-}
 
 /**
  * Chat with a free marketplace listing, in the same conversation layout as gateway chat. A free
@@ -73,27 +55,27 @@ export function MarketplaceChat({ wallet, source }: { wallet: string | null; sou
 
   useEffect(() => { void load(); }, [load]);
 
-  async function startSession() {
-    const existing = savedSession();
-    if (existing) return existing.api_key;
-    const next = await marketplaceApi<Session>("sessions", { method: "POST" });
-    window.sessionStorage.setItem(SESSION_STORAGE, JSON.stringify(next));
-    return next.api_key;
-  }
-
   async function send(text: string) {
     if (!selected) return;
     setItems((cur) => [...cur, { id: newId(), role: "user", text }]);
     setSending(true);
     setError("");
     try {
-      const token = await startSession();
       const messages = [...history.current, { role: "user" as const, content: text }];
       const started = performance.now();
-      const reply = await marketplaceApi<Reply>("chat/completions", {
-        token, method: "POST",
+      const ask = async () => marketplaceApi<Reply>("chat/completions", {
+        token: (await startMarketplaceSession()).api_key, method: "POST",
         body: { model: selected.id, max_tokens: 1024, messages, ...(wallet && { wallet }) },
       });
+      let reply: Reply;
+      try {
+        reply = await ask();
+      } catch (e) {
+        // An expired or revoked session: start a new one and retry once.
+        if (!(e instanceof MarketplaceError) || e.status !== 401) throw e;
+        clearSession();
+        reply = await ask();
+      }
       const latency = Math.round(performance.now() - started);
       const answer = reply.choices?.[0]?.message?.content || "The provider returned no text";
       history.current = [...messages, { role: "assistant", content: answer }];

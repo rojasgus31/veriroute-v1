@@ -4,19 +4,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "./parts";
 import { MarketplaceProvider } from "./MarketplaceProvider";
-import { marketplaceApi } from "./marketplaceApi";
+import { marketplaceApi, savedSession, startMarketplaceSession, type Listing, type Session } from "./marketplaceApi";
 
-type Session = { api_key: string; expires_at: number };
-type Listing = {
-  id: string;
-  owned_by: string;
-  model_slug: string;
-  provider_name: string;
-  price_basis: "provider_declared_free" | "verified_free";
-  observed_requests: number;
-  observed_completed: number;
-  observation_window_secs: number;
-};
 type Check = {
   audit_id: string;
   model_slug: string;
@@ -35,7 +24,6 @@ type RequestRecord = {
   charged_micros: number;
 };
 
-const SESSION_STORAGE = "sunroute_marketplace_session";
 const control = "min-h-10 rounded-lg border border-input bg-card px-3 text-sm text-foreground";
 
 export function Marketplace({ onTry }: { onTry?: () => void } = {}) {
@@ -57,19 +45,12 @@ export function Marketplace({ onTry }: { onTry?: () => void } = {}) {
   }
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(SESSION_STORAGE) || "null") as Session | null;
-      if (saved && saved.expires_at > Date.now() / 1000) setSession(saved);
-    } catch {
-      sessionStorage.removeItem(SESSION_STORAGE);
-    }
+    setSession(savedSession());
     void loadListings().catch((err: Error) => setError(err.message)).finally(() => setLoading(false));
   }, []);
 
   async function startSession() {
-    if (session && session.expires_at > Date.now() / 1000) return session.api_key;
-    const next = await marketplaceApi<Session>("sessions", { method: "POST" });
-    sessionStorage.setItem(SESSION_STORAGE, JSON.stringify(next));
+    const next = await startMarketplaceSession();
     setSession(next);
     return next.api_key;
   }
@@ -126,7 +107,7 @@ export function Marketplace({ onTry }: { onTry?: () => void } = {}) {
         <p className="m-0 text-sm text-muted-foreground">A free declaration is supplied by the provider. Eligibility does not indicate live upstream capacity.</p>
       </section>
       <section aria-labelledby="marketplace-chat" className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:p-6">
-        <h2 id="marketplace-chat" className="m-0 text-base font-medium">Try a free model</h2>
+        <h2 id="marketplace-chat" className="m-0 text-base font-medium">Try or inspect a model</h2>
         <p className="m-0 text-sm text-muted-foreground">Chat with a listing in Chat. A free session opens without a wallet, and each reply comes with a signed receipt.</p>
         {onTry && <Button className="justify-self-start" onClick={onTry}>Open Chat on the marketplace</Button>}
         <label className="grid gap-2 text-sm">Provider to inspect
