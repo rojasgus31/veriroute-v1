@@ -532,6 +532,9 @@ fn handle_builtin_sandbox_completion(body: &Value, is_stream: bool) -> UpstreamH
 
 pub struct AppState {
     pub(crate) marketplace_slots: Arc<Semaphore>,
+    /// Receipt verify/anchor RPC work. Separate from chat so unauthenticated receipt calls can't
+    /// starve marketplace replies.
+    pub(crate) receipt_slots: Arc<Semaphore>,
     marketplace_trusted_proxies: Vec<IpAddr>,
     brand: BrandConfig,
     solana_cfg: SolanaSettlementConfig,
@@ -623,6 +626,7 @@ impl AppState {
             json_cache: TtlCache::new(Duration::from_secs(DEFAULT_CACHE_TTL_SECS), 128),
             upstream,
             marketplace_slots: Arc::new(Semaphore::new(10)),
+            receipt_slots: Arc::new(Semaphore::new(4)),
             marketplace_trusted_proxies: std::env::var("MARKETPLACE_TRUSTED_PROXY_IPS")
                 .unwrap_or_default()
                 .split(',')
@@ -635,13 +639,25 @@ impl AppState {
     /// Restores saved keys (they win over the environment, being the newer choice) and saves
     /// every key set from now on.
     pub fn with_secret_vault(mut self, vault: crate::secrets::SecretVault) -> Self {
-        let restored = vault.load_all();
+        let (restored, undecryptable) = vault.load_report();
+        if undecryptable > 0 {
+            eprintln!(
+                "{undecryptable} saved key(s) could not be decrypted with {}; re-enter them",
+                vault.key_path().display()
+            );
+        }
         let map = self.operator_keys.get_mut().expect("operator keys lock");
         for (name, value) in restored {
             map.insert(name, value);
         }
         self.secret_vault = Some(vault);
         self
+    }
+
+    /// The receipt and marketplace slot pools, so tests can hold or inspect them.
+    #[doc(hidden)]
+    pub fn slots_for_test(&self) -> (Arc<Semaphore>, Arc<Semaphore>) {
+        (self.receipt_slots.clone(), self.marketplace_slots.clone())
     }
 
     pub fn brand(&self) -> &BrandConfig {
@@ -1000,12 +1016,22 @@ async fn set_provider_keys_handler(
                 .optional()?
         };
         let url = match (stored, req.endpoint_url) {
-            (Some(stored), Some(sent)) if sent.trim_end_matches('/') == stored.trim_end_matches('/') => stored,
+            (Some(stored), Some(sent))
+                if sent.trim_end_matches('/') == stored.trim_end_matches('/') =>
+            {
+                stored
+            }
             (Some(stored), None) => stored,
-            _ => return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into())),
+            _ => {
+                return Err(GatewayError::InvalidRequest(
+                    "Select a registered HTTPS provider.".into(),
+                ))
+            }
         };
         if id == "seed_sunroute_sandbox" || !url.starts_with("https://") {
-            return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into()));
+            return Err(GatewayError::InvalidRequest(
+                "Select a registered HTTPS provider.".into(),
+            ));
         }
         let managed = {
             let db = state.db.lock().await;

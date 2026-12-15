@@ -14,7 +14,7 @@ export const ReceiptWalletContext = createContext<string | null>(null);
 interface Checks {
   digest: boolean;
   signature: boolean;
-  authority: "configured" | "dev";
+  authority: "configured" | "dev" | "unknown";
   issuer: { pubkey: string; is_this_gateway: boolean };
   anchor: { state: string; signer: string | null; slot: number | null; unbound: boolean };
 }
@@ -26,6 +26,7 @@ const ANCHOR_TEXT: Record<string, string> = {
   signer_mismatch: "Anchored by a different wallet than the receipt names",
   failed_transaction: "The anchor transaction failed",
   not_found: "Transaction not found on devnet yet",
+  unreadable_transaction: "The anchor transaction could not be read",
   rpc_unavailable: "Devnet could not be reached; try again",
 };
 
@@ -156,9 +157,23 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
         <Row label="Privacy">
           {LEVEL_TEXT[payload.privacy.level] ?? payload.privacy.level}
           <span className="block text-xs text-muted-foreground">
-            {facts.zdr_requested ? "Strict mode asked OpenRouter to restrict the route." : "Standard mode did not ask for retention routing."}
-            {facts.zero_retention_route_listed === true && " OpenRouter lists a zero-retention route for this model."}
-            {facts.safety_retention && " That route may keep prompts to prevent abuse."}
+            {payload.source === "marketplace_declared" ? (
+              <>
+                {facts.zdr_requested
+                  ? "This request asked for a provider that declares zero retention."
+                  : "This request did not ask for a provider that declares zero retention."}
+                {facts.canary_checked_at
+                  ? " A clean SunRoute canary check ran for this provider and model in the last 24 hours."
+                  : " No recent SunRoute canary check was recorded for this provider and model."}
+                {" "}The provider's retention is its own declaration.
+              </>
+            ) : (
+              <>
+                {facts.zdr_requested ? "Strict mode asked OpenRouter to restrict the route." : "Standard mode did not ask for retention routing."}
+                {facts.zero_retention_route_listed === true && " OpenRouter lists a zero-retention route for this model."}
+                {facts.safety_retention && " That route may keep prompts to prevent abuse."}
+              </>
+            )}
             {" "}Not proof the prompt was or was not stored.
           </span>
         </Row>
@@ -181,7 +196,8 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
         <ul className="m-0 grid list-none gap-1 border-t border-border px-4 py-3 text-sm" aria-label="Verification">
           <li>{checks.digest ? "✓" : "✗"} Digest matches the receipt contents</li>
           <li>{checks.signature ? "✓" : "✗"} Signature is valid for the signer key</li>
-          <li>{checks.issuer.is_this_gateway ? "✓" : "✗"} Signer is this gateway{checks.authority === "dev" && " (development key)"}</li>
+          <li>{checks.issuer.is_this_gateway ? "✓" : "✗"} Signer is this gateway</li>
+          {checks.authority === "dev" && <li>⚠ Development key — not production-signed</li>}
           <li>
             {checks.anchor.state === "verified" ? "✓" : checks.anchor.state === "not_anchored" ? "–" : "✗"}{" "}
             {ANCHOR_TEXT[checks.anchor.state] ?? checks.anchor.state}

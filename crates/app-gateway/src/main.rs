@@ -52,7 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = AppState::new(brand, db);
     match app_gateway::secrets::SecretVault::open(std::path::Path::new(&db_path)) {
         Ok(vault) => state = state.with_secret_vault(vault),
-        Err(error) => eprintln!("provider keys will not survive a restart: {error}"),
+        Err(error) => eprintln!("WARNING: provider keys will not survive a restart: {error}"),
     }
     let state = Arc::new(state);
     let router = build_router(state);

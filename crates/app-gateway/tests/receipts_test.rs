@@ -135,12 +135,86 @@ async fn forged_receipt_signed_by_another_key_is_not_from_this_gateway() {
 }
 
 #[tokio::test]
-async fn dev_signed_receipt_reports_dev_authority() {
+async fn authority_comes_from_the_gateway_signer_not_the_receipt_claim() {
     let (router, state) = app_with(Arc::new(MockSolanaVerifier::new()));
-    let receipt = issued_by(&state, None, AuthorityKind::Dev);
-    assert_eq!(verify(&router, &receipt).await["authority"], "dev");
+    assert!(
+        state.authority_signer().is_dev_key(),
+        "tests run on the dev key"
+    );
+    // A receipt signed by the dev key that claims `Configured` is still reported as dev.
+    for claim in [AuthorityKind::Dev, AuthorityKind::Configured] {
+        let receipt = issued_by(&state, None, claim);
+        assert_eq!(verify(&router, &receipt).await["authority"], "dev");
+    }
+}
+
+#[tokio::test]
+async fn receipt_signed_by_another_key_reports_unknown_authority() {
+    let (router, _state) = app_with(Arc::new(MockSolanaVerifier::new()));
+    let forger = LocalKeypairSigner::from_seed([77u8; 32]);
+    let receipt = sign_receipt(&forger, payload(None, AuthorityKind::Configured)).unwrap();
+    let checks = verify(&router, &receipt).await;
+    assert_eq!(checks["authority"], "unknown");
+    assert_eq!(checks["issuer"]["is_this_gateway"], false);
+}
+
+#[tokio::test]
+async fn verify_of_an_unanchored_receipt_needs_no_receipt_slot() {
+    let (router, state) = app_with(Arc::new(MockSolanaVerifier::new()));
+    let (receipt_slots, _) = state.slots_for_test();
+    let held = receipt_slots
+        .clone()
+        .try_acquire_many_owned(u32::try_from(receipt_slots.available_permits()).unwrap())
+        .unwrap();
     let receipt = issued_by(&state, None, AuthorityKind::Configured);
-    assert_eq!(verify(&router, &receipt).await["authority"], "configured");
+    assert_eq!(
+        verify(&router, &receipt).await["anchor"]["state"],
+        "not_anchored"
+    );
+    drop(held);
+}
+
+#[tokio::test]
+async fn receipt_rpc_never_takes_marketplace_slots() {
+    let (router, state) = app_with(Arc::new(MockSolanaVerifier::new()));
+    let (receipt_slots, marketplace_slots) = state.slots_for_test();
+    let before = marketplace_slots.available_permits();
+    let receipt = anchored(issued_by(&state, Some(WALLET), AuthorityKind::Configured));
+    verify(&router, &receipt).await;
+    post(
+        &router,
+        "/v1/receipts/anchor",
+        json!({"receipt": receipt, "wallet": WALLET}),
+    )
+    .await;
+    assert_eq!(marketplace_slots.available_permits(), before);
+    // With every receipt slot held, an RPC-needing verify is rate limited, not served.
+    let _held = receipt_slots
+        .clone()
+        .try_acquire_many_owned(u32::try_from(receipt_slots.available_permits()).unwrap())
+        .unwrap();
+    let (status, _) = post(
+        &router,
+        "/v1/receipts/verify",
+        json!({ "receipt": receipt }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn anchor_endpoint_rejects_a_receipt_for_another_cluster() {
+    let (router, state) = app_with(Arc::new(MockSolanaVerifier::new()));
+    let mut body = payload(None, AuthorityKind::Configured);
+    body.cluster = "mainnet".into();
+    let receipt = sign_receipt(state.authority_signer(), body).unwrap();
+    let (status, _) = post(
+        &router,
+        "/v1/receipts/anchor",
+        json!({"receipt": receipt, "wallet": WALLET}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 async fn anchor_case(
@@ -267,6 +341,47 @@ impl SolanaRpcVerifier for DownVerifier {
     ) -> Pin<Box<dyn Future<Output = Result<String, SolanaError>> + Send + 'a>> {
         Box::pin(async { Err(SolanaError::RpcError("down".into())) })
     }
+}
+
+struct GarbledVerifier;
+
+impl SolanaRpcVerifier for GarbledVerifier {
+    fn verify_credit_burn<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<VerifiedBurnEvent, SolanaError>> + Send + 'a>> {
+        Box::pin(async { Err(SolanaError::RpcError("x".into())) })
+    }
+    fn verify_usdc_transfer<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<VerifiedTransferEvent, SolanaError>> + Send + 'a>> {
+        Box::pin(async { Err(SolanaError::RpcError("x".into())) })
+    }
+    fn fetch_memo_anchor<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<MemoAnchor, SolanaError>> + Send + 'a>> {
+        Box::pin(async { Err(SolanaError::InvalidSignature("garbled".into())) })
+    }
+    fn fetch_latest_blockhash<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<String, SolanaError>> + Send + 'a>> {
+        Box::pin(async { Err(SolanaError::RpcError("x".into())) })
+    }
+}
+
+#[tokio::test]
+async fn an_unparseable_transaction_is_unreadable_not_a_memo_mismatch() {
+    let (router, state) = app_with(Arc::new(GarbledVerifier));
+    let receipt = anchored(issued_by(&state, None, AuthorityKind::Configured));
+    assert_eq!(
+        verify(&router, &receipt).await["anchor"]["state"],
+        "unreadable_transaction"
+    );
 }
 
 #[tokio::test]

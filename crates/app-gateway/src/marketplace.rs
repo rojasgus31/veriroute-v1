@@ -136,6 +136,7 @@ pub(crate) async fn complete(
                 bytes,
                 latency_ms,
                 wallet.as_deref(),
+                require_zero_retention,
                 prompt_text,
             )
             .await;
@@ -186,6 +187,7 @@ async fn with_signed_receipt(
     bytes: Bytes,
     latency_ms: u64,
     wallet: Option<&str>,
+    require_zero_retention: bool,
     prompt: String,
 ) -> Bytes {
     let Ok(mut reply) = serde_json::from_slice::<Value>(&bytes) else {
@@ -200,6 +202,7 @@ async fn with_signed_receipt(
             &db,
             &route.provider_id,
             &route.model_slug,
+            require_zero_retention,
             now_unix_ts(),
         ) {
             Ok(privacy) => privacy,

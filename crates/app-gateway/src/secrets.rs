@@ -18,27 +18,81 @@ const NONCE_LEN: usize = 12;
 
 pub struct SecretVault {
     key: [u8; 32],
+    key_path: std::path::PathBuf,
     store: Mutex<Connection>,
 }
 
 /// Reads the sealing key beside the database, or creates it readable by the owner only.
 fn load_or_create_key(path: &Path) -> Result<[u8; 32], String> {
-    if let Ok(existing) = std::fs::read(path) {
-        return <[u8; 32]>::try_from(existing.as_slice())
-            .map_err(|_| format!("{} is not a 32-byte key file", path.display()));
+    match std::fs::read(path) {
+        Ok(existing) => return read_existing_key(path, &existing),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     }
     let key: [u8; 32] = Key::generate()
         .as_slice()
         .try_into()
         .map_err(|_| "key size")?;
+    // Write a temp file beside the key, flush it to disk, then link it into place. The key file
+    // therefore either does not exist or holds all 32 bytes, even after a crash or a full disk.
+    let mut temp_name = path.file_name().unwrap_or_default().to_owned();
+    temp_name.push(".tmp");
+    let temp = path.with_file_name(temp_name);
+    let _ = std::fs::remove_file(&temp);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options
-        .open(path)
-        .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-    file.write_all(&key).map_err(|e| e.to_string())?;
+    let written = (|| {
+        let mut file = options.open(&temp)?;
+        file.write_all(&key)?;
+        file.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("cannot create {}: {e}", path.display()));
+    }
+    // `hard_link` refuses to replace an existing file, so a racing start never loses its key.
+    let linked = std::fs::hard_link(&temp, path);
+    let _ = std::fs::remove_file(&temp);
+    match linked {
+        Ok(()) => Ok(key),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing =
+                std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            read_existing_key(path, &existing)
+        }
+        Err(e) => Err(format!("cannot create {}: {e}", path.display())),
+    }
+}
+
+/// An existing key file must be exactly 32 bytes (never overwritten if not) and owner-only.
+fn read_existing_key(path: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
+    let key = <[u8; 32]>::try_from(bytes).map_err(|_| {
+        format!(
+            "{} is {} bytes, not a 32-byte key file; fix or remove it (saved keys cannot be read without it)",
+            path.display(),
+            bytes.len()
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(
+                |e| {
+                    format!(
+                        "{} is readable by other users and cannot be restricted: {e}",
+                        path.display()
+                    )
+                },
+            )?;
+        }
+    }
     Ok(key)
 }
 
@@ -46,7 +100,8 @@ impl SecretVault {
     pub fn open(db_path: &Path) -> Result<Self, String> {
         let mut key_path = db_path.as_os_str().to_owned();
         key_path.push(".key");
-        let key = load_or_create_key(Path::new(&key_path))?;
+        let key_path = std::path::PathBuf::from(key_path);
+        let key = load_or_create_key(&key_path)?;
         let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| e.to_string())?;
@@ -60,6 +115,7 @@ impl SecretVault {
         .map_err(|e| e.to_string())?;
         Ok(Self {
             key,
+            key_path,
             store: Mutex::new(conn),
         })
     }
@@ -126,21 +182,40 @@ impl SecretVault {
         Ok(())
     }
 
+    /// Where the sealing key lives, for log messages.
+    pub(crate) fn key_path(&self) -> &Path {
+        &self.key_path
+    }
+
     /// Every secret that still opens with this key. Anything else is skipped, never an error.
+    #[cfg(test)]
     pub(crate) fn load_all(&self) -> Vec<(String, String)> {
+        self.load_report().0
+    }
+
+    /// The secrets that open, and how many stored rows could not be opened with this key.
+    pub(crate) fn load_report(&self) -> (Vec<(String, String)>, usize) {
         let Ok(conn) = self.store.lock() else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
         let Ok(mut statement) = conn.prepare("SELECT name, sealed FROM operator_secrets") else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
         let rows = statement.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
         });
-        let Ok(rows) = rows else { return Vec::new() };
-        rows.flatten()
-            .filter_map(|(name, blob)| self.open_sealed(&name, &blob).map(|value| (name, value)))
-            .collect()
+        let Ok(rows) = rows else {
+            return (Vec::new(), 0);
+        };
+        let mut opened = Vec::new();
+        let mut failed = 0;
+        for (name, blob) in rows.flatten() {
+            match self.open_sealed(&name, &blob) {
+                Some(value) => opened.push((name, value)),
+                None => failed += 1,
+            }
+        }
+        (opened, failed)
     }
 }
 
@@ -234,6 +309,65 @@ mod tests {
         drop(vault);
         std::fs::write(dir.path().join("gateway.db.key"), [7u8; 32]).unwrap();
         assert!(SecretVault::open(&db).unwrap().load_all().is_empty());
+    }
+
+    #[test]
+    fn a_key_file_that_is_not_32_bytes_is_an_error_and_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("gateway.db");
+        let key_path = dir.path().join("gateway.db.key");
+        for bad in [Vec::new(), vec![1u8; 31], vec![1u8; 33]] {
+            std::fs::write(&key_path, &bad).unwrap();
+            let error = SecretVault::open(&db).err().expect("bad key file rejected");
+            assert!(error.contains("32-byte"), "{error}");
+            assert_eq!(std::fs::read(&key_path).unwrap(), bad, "never overwritten");
+        }
+    }
+
+    #[test]
+    fn creating_the_key_leaves_no_temp_file_and_a_full_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_vault, _db) = vault_in(&dir);
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.iter().all(|n| !n.contains(".tmp")), "{names:?}");
+        assert_eq!(
+            std::fs::read(dir.path().join("gateway.db.key"))
+                .unwrap()
+                .len(),
+            32
+        );
+    }
+
+    #[test]
+    fn undecryptable_rows_are_counted_not_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vault, db) = vault_in(&dir);
+        vault.save("provider:a", "one").unwrap();
+        vault.save("provider:b", "two").unwrap();
+        drop(vault);
+        std::fs::write(dir.path().join("gateway.db.key"), [9u8; 32]).unwrap();
+        let reopened = SecretVault::open(&db).unwrap();
+        let (opened, failed) = reopened.load_report();
+        assert!(opened.is_empty());
+        assert_eq!(failed, 2);
+    }
+
+    #[test]
+    fn a_group_readable_key_file_is_tightened_to_owner_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vault, db) = vault_in(&dir);
+        vault.save("provider:p", "secret").unwrap();
+        drop(vault);
+        let key_path = dir.path().join("gateway.db.key");
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(SecretVault::open(&db).unwrap().load_all().len(), 1);
+        assert_eq!(
+            std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]

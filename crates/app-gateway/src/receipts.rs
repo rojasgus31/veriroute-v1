@@ -124,6 +124,9 @@ pub(crate) async fn anchor(
             "This receipt does not verify as issued by this gateway",
         ));
     }
+    if receipt.payload.cluster != "devnet" {
+        return Err(bad_request("Only devnet receipts can be anchored"));
+    }
     let wallet = validate_wallet(Some(&request.wallet))?
         .ok_or_else(|| bad_request("Enter a valid Solana wallet address"))?;
     if receipt
@@ -135,7 +138,7 @@ pub(crate) async fn anchor(
         return Err(bad_request("This receipt names a different wallet"));
     }
     let _permit = state
-        .marketplace_slots
+        .receipt_slots
         .try_acquire()
         .map_err(|_| GatewayError::RateLimited("Too many requests; try again shortly"))?;
     let blockhash = tokio::time::timeout(
@@ -168,8 +171,9 @@ async fn anchor_state(state: &AppState, receipt: &SignedReceipt) -> Result<Value
         return Ok(report("not_anchored", None, None));
     };
     validate_tx_signature_shape(signature).map_err(|_| bad_request("Invalid anchor signature"))?;
+    // Only the on-chain lookup needs a permit; the pure checks above and in `verify` do not.
     let _permit = state
-        .marketplace_slots
+        .receipt_slots
         .try_acquire()
         .map_err(|_| GatewayError::RateLimited("Too many requests; try again shortly"))?;
     let fetched = tokio::time::timeout(
@@ -182,7 +186,11 @@ async fn anchor_state(state: &AppState, receipt: &SignedReceipt) -> Result<Value
             return Ok(report("rpc_unavailable", None, None))
         }
         Ok(Err(SolanaError::TransactionNotFound(_))) => return Ok(report("not_found", None, None)),
-        Ok(Err(_)) => return Ok(report("memo_mismatch", None, None)),
+        // The transaction was read but holds no Memo instruction.
+        Ok(Err(SolanaError::InvalidInstruction(_))) => {
+            return Ok(report("memo_mismatch", None, None))
+        }
+        Ok(Err(_)) => return Ok(report("unreadable_transaction", None, None)),
         Ok(Ok(anchor)) => anchor,
     };
     let actual_digest = receipt_digest_hex(&receipt.payload)?;
@@ -213,9 +221,15 @@ pub(crate) async fn verify(
         return Err(bad_request("Unsupported receipt schema"));
     }
     let checks = receipt_checks(&receipt);
-    let authority = match receipt.payload.authority {
-        AuthorityKind::Configured => "configured",
-        AuthorityKind::Dev => "dev",
+    let is_this_gateway = receipt.authority_pubkey == state.authority_signer().pubkey_base58();
+    // The receipt's own `authority` field is the signer's claim and can't be trusted. Report what
+    // this gateway's key really is, and "unknown" for a receipt another key signed.
+    let authority = if !is_this_gateway {
+        "unknown"
+    } else if state.authority_signer().is_dev_key() {
+        "dev"
+    } else {
+        "configured"
     };
     let anchor = anchor_state(&state, &receipt).await?;
     Ok(Json(json!({
@@ -227,7 +241,7 @@ pub(crate) async fn verify(
             // receipt is intact. This says whether the signer is this gateway's key.
             "issuer": {
                 "pubkey": receipt.authority_pubkey,
-                "is_this_gateway": receipt.authority_pubkey == state.authority_signer().pubkey_base58(),
+                "is_this_gateway": is_this_gateway,
             },
             "anchor": anchor,
         }
@@ -241,6 +255,7 @@ pub(crate) fn marketplace_privacy(
     db: &app_db::Database,
     provider_id: &str,
     model_slug: &str,
+    require_zero_retention: bool,
     now: i64,
 ) -> Result<ReceiptPrivacy, GatewayError> {
     const FRESH_SECS: i64 = 24 * 60 * 60;
@@ -260,7 +275,9 @@ pub(crate) fn marketplace_privacy(
             PrivacyLevel::Unverified
         },
         facts: ReceiptFacts {
-            zdr_requested: false,
+            // For a marketplace reply this records that the request asked for a listing that
+            // declares zero retention (`require_zero_retention`), not an OpenRouter ZDR route.
+            zdr_requested: require_zero_retention,
             zero_retention_route_listed: None,
             safety_retention: None,
             canary_checked_at: checked_at,
@@ -386,6 +403,15 @@ mod tests {
         let mut bad = input("p", "r", openrouter_privacy(false, None));
         bad.wallet = Some("garbage");
         assert!(issue_receipt(&state(), bad).is_err());
+    }
+
+    #[test]
+    fn marketplace_receipt_records_the_zero_retention_request_flag() {
+        let db = Database::open_in_memory().unwrap();
+        let asked = marketplace_privacy(&db, "p", "m", true, 1_800_000_000).unwrap();
+        let not_asked = marketplace_privacy(&db, "p", "m", false, 1_800_000_000).unwrap();
+        assert!(asked.facts.zdr_requested);
+        assert!(!not_asked.facts.zdr_requested);
     }
 
     #[test]
