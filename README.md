@@ -66,12 +66,16 @@ The gateway allows 10 sessions per source address per hour and 30 requests per s
 
 A signed provider check describes its observations, not a guarantee of zero retention or an on-chain event. Contact the deployment operator with the audit ID to dispute a result.
 
-**Connect a provider locally:** Start the gateway with a private
-`SUNROUTE_OPERATOR_TOKEN` in its process environment. In Studio, open
-**Providers → Add**, enter the operator token under Account if you have not,
-then pick OpenRouter, Groq, Google Gemini or OpenAI, paste the provider's API
-key and choose **Find models**. Tick the models to offer (free ones are marked
-and listed first, with a **Select all free** shortcut) and choose **Add**. The
+**Connect a provider locally:** Outside demo mode, start the gateway with a
+private `SUNROUTE_OPERATOR_TOKEN` (or `ADMIN_API_TOKEN`) in its process
+environment; a token is needed only when one is set. In Studio, open
+**Providers → Add** (if the gateway has a token set, enter it under Account
+first; demo mode with no token needs none), then pick OpenRouter, Groq, Google Gemini or OpenAI, paste the provider's API
+key and choose **Find models**. Tick the models to offer and choose **Add**. OpenRouter reports which models
+are free, so those are marked and listed first with a **Select all free**
+shortcut; Groq, Gemini and OpenAI do not report pricing, so none are marked.
+Every added model is listed at price 0, even a paid one; the provider still
+bills the key owner for it. The
 gateway fills in the endpoint for you; there is no URL, price or wallet to type.
 New models start with zero retention unverified until a check passes. The
 gateway appends `/chat/completions` to the provider's base URL.

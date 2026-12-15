@@ -322,7 +322,7 @@ export function useStudio() {
   async function saveProviderKey(p: Provider, key: string, operatorToken: string) {
     const { res, body } = await api("/v1/admin/provider-keys", {
       method: "POST",
-      headers: authJson(operatorToken),
+      headers: operatorToken ? authJson(operatorToken) : { "Content-Type": "application/json" },
       body: JSON.stringify({ provider_id: p.provider_id, endpoint_url: p.endpoint_url, api_key: key }),
     });
     if (!res.ok) return body.error?.message || "Update failed.";

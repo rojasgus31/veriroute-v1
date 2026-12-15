@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CheckIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +24,7 @@ type Found = { id: string; name: string; free?: boolean };
 async function post(path: string, token: string, payload: unknown) {
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(payload),
   });
   const body = await res.json().catch(() => ({}));
@@ -46,8 +46,11 @@ export function ProviderConnect({
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<"find" | "add" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const req = useRef(0);
 
   const choose = (id: string) => {
+    req.current++;
+    setBusy(null);
     setProvider(id);
     setApiKey("");
     setModels(null);
@@ -64,14 +67,12 @@ export function ProviderConnect({
 
   async function find() {
     if (!provider) return;
-    if (!operatorToken) {
-      setError("Enter the operator token in Account first.");
-      return;
-    }
     setBusy("find");
     setError(null);
+    const mine = ++req.current;
     try {
       const r = await post("/v1/providers/discover", operatorToken, { provider, api_key: apiKey });
+      if (mine !== req.current) return;
       if (!r.ok) {
         setError(r.error);
         return;
@@ -80,9 +81,9 @@ export function ProviderConnect({
       setTruncated(Boolean(r.body.truncated));
       setPicked(new Set());
     } catch {
-      setError("Could not reach the gateway.");
+      if (mine === req.current) setError("Could not reach the gateway.");
     } finally {
-      setBusy(null);
+      if (mine === req.current) setBusy(null);
     }
   }
 
@@ -90,10 +91,12 @@ export function ProviderConnect({
     if (!provider || picked.size === 0) return;
     setBusy("add");
     setError(null);
+    const mine = ++req.current;
     try {
       const r = await post("/v1/providers/connect", operatorToken, {
         provider, api_key: apiKey, models: Array.from(picked),
       });
+      if (mine !== req.current) return;
       if (!r.ok) {
         setError(r.error);
         return;
@@ -106,9 +109,9 @@ export function ProviderConnect({
       s.setNotice({ kind: "ok", text: `Added ${n} ${n === 1 ? "model" : "models"}` });
       onDone();
     } catch {
-      setError("Could not reach the gateway.");
+      if (mine === req.current) setError("Could not reach the gateway.");
     } finally {
-      setBusy(null);
+      if (mine === req.current) setBusy(null);
     }
   }
 
@@ -160,7 +163,14 @@ export function ProviderConnect({
                 autoComplete="off"
                 className="h-11 font-mono sm:h-9"
                 value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
+                onChange={(e) => {
+                  req.current++;
+                  setBusy(null);
+                  setApiKey(e.target.value);
+                  setModels(null);
+                  setPicked(new Set());
+                  setError(null);
+                }}
               />
             </Field>
             <div>
@@ -225,8 +235,8 @@ export function ProviderConnect({
                   <p className="m-0 text-xs text-muted-foreground">Showing the first part of a long list. Search to narrow it.</p>
                 )}
                 <p className="m-0 text-xs text-muted-foreground">
-                  New models start unverified for zero retention.
-                  {provider === "openai" && " OpenAI bills usage to the key owner."}
+                  New models start unverified for zero retention. Usage is billed by the provider to this key;
+                  SunRoute lists these models at price 0.
                 </p>
                 <div>
                   <ActionButton
@@ -245,6 +255,11 @@ export function ProviderConnect({
           </section>
         )}
 
+        {s.demoMode === false && !operatorToken && (
+          <p role="status" className="m-0 text-xs text-muted-foreground">
+            This gateway needs its operator token. Enter it in Account first.
+          </p>
+        )}
         {error && (
           <Alert variant="destructive" role="alert">
             <AlertDescription>{error}</AlertDescription>

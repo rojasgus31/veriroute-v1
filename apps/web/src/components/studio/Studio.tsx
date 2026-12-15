@@ -62,8 +62,8 @@ function KeyDialog({
   }, [open, target]);
 
   async function save(clear: boolean) {
-    if (!chosen || !operatorToken || (!clear && !secret.trim())) {
-      setError("Choose a provider and enter the operator token and key.");
+    if (!chosen || (!clear && !secret.trim())) {
+      setError("Choose a provider and enter the key.");
       return;
     }
     setBusy(clear ? "clear" : "save");
@@ -101,6 +101,7 @@ function KeyDialog({
           <div className="grid gap-1.5">
             <Label htmlFor="ko">Operator token</Label>
             <Input id="ko" className="h-11 sm:h-9" type="password" autoComplete="off" value={operatorToken} onChange={(e) => setOperatorToken(e.target.value)} />
+            {s.demoMode === false && !operatorToken && <p role="status" className="m-0 text-xs text-destructive">Enter the operator token first.</p>}
             <p className="m-0 text-xs text-muted-foreground">The password you set for this gateway, <span className="font-mono">SUNROUTE_OPERATOR_TOKEN</span> in the <span className="font-mono">.env</span> file. It keeps anyone else from changing keys.</p>
           </div>
           <div className="grid gap-1.5">
