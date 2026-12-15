@@ -420,7 +420,17 @@ impl Database {
                  last_nonce INTEGER NOT NULL DEFAULT 0,
                  expiry_ts INTEGER NOT NULL,
                  created_at INTEGER NOT NULL
-             );",
+             );
+
+             CREATE TABLE IF NOT EXISTS airdrop_requests (
+                 subject TEXT NOT NULL,
+                 kind TEXT NOT NULL CHECK (kind IN ('wallet','ip')),
+                 requested_at INTEGER NOT NULL
+             );
+
+             CREATE INDEX IF NOT EXISTS idx_airdrop_requests_kind_subject_requested_at
+                 ON airdrop_requests (kind, subject, requested_at);
+             ",
         )?;
         Ok(())
     }

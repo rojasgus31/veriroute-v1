@@ -630,6 +630,9 @@ pub struct AppState {
     /// Receipt verify/anchor RPC work. Separate from chat so unauthenticated receipt calls can't
     /// starve marketplace replies.
     pub(crate) receipt_slots: Arc<Semaphore>,
+    /// Wallet-action RPC work (reads, simulation, airdrops). Separate from receipts so a burst of
+    /// checks can't starve action previews.
+    pub(crate) wallet_action_slots: Arc<Semaphore>,
     marketplace_trusted_proxies: Vec<IpAddr>,
     brand: BrandConfig,
     solana_cfg: SolanaSettlementConfig,
@@ -722,6 +725,7 @@ impl AppState {
             upstream,
             marketplace_slots: Arc::new(Semaphore::new(10)),
             receipt_slots: Arc::new(Semaphore::new(4)),
+            wallet_action_slots: Arc::new(Semaphore::new(4)),
             marketplace_trusted_proxies: std::env::var("MARKETPLACE_TRUSTED_PROXY_IPS")
                 .unwrap_or_default()
                 .split(',')
@@ -999,6 +1003,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(audit_receipt_svg_handler),
         )
         .route("/v1/canary/trap/:token", get(canary_trap_handler))
+        .route(
+            "/v1/wallet-actions/refresh",
+            post(crate::wallet_actions::refresh_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
         .route("/v1/demo/issue-key", post(issue_demo_key_handler))
         .route("/v1/demo/faucet-credit", post(demo_faucet_credit_handler))
         .route(

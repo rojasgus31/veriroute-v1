@@ -7,7 +7,7 @@ mod marketplace;
 mod openrouter;
 mod provider_connect;
 mod receipts;
-mod wallet_actions;
+pub mod wallet_actions;
 pub mod secrets;
 pub mod proxy;
 pub mod studio_ui;
@@ -70,6 +70,9 @@ pub enum GatewayError {
     #[error("upstream provider failure: {0}")]
     UpstreamFailure(String),
 
+    #[error("{0}")]
+    Rejected(String),
+
     #[error("provider routing error: {0}")]
     Provider(#[from] ProviderError),
 
@@ -104,6 +107,7 @@ impl IntoResponse for GatewayError {
                 (StatusCode::TOO_MANY_REQUESTS, "upstream_rate_limited", None)
             }
             Self::InvalidRequest(_) => (StatusCode::BAD_REQUEST, "invalid_request", None),
+            Self::Rejected(_) => (StatusCode::BAD_REQUEST, "rejected", None),
             Self::ReservationNotFound(_) => (StatusCode::NOT_FOUND, "reservation_not_found", None),
             Self::AlreadySettled(_) => (StatusCode::CONFLICT, "already_settled", None),
             Self::UpstreamFailure(_) => (StatusCode::BAD_GATEWAY, "upstream_failure", None),

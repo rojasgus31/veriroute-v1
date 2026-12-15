@@ -286,9 +286,10 @@ mod tests {
 
         // A signature from another key over the same digest is not a valid signature.
         let mut resigned = signed.clone();
-        resigned.signature_base58 = sign_receipt(&LocalKeypairSigner::from_seed([5u8; 32]), payload())
-            .unwrap()
-            .signature_base58;
+        resigned.signature_base58 =
+            sign_receipt(&LocalKeypairSigner::from_seed([5u8; 32]), payload())
+                .unwrap()
+                .signature_base58;
         let checks = receipt_checks(&resigned);
         assert!(checks.digest_ok && !checks.signature_ok);
     }

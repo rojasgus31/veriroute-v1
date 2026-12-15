@@ -29,6 +29,67 @@ pub enum Intent {
     RequestAirdrop { lamports: u64 },
 }
 
+impl Intent {
+    pub fn action_name(&self) -> &'static str {
+        match self {
+            Intent::GetBalance => "get_balance",
+            Intent::GetTokenBalances => "get_token_balances",
+            Intent::GetRecentTransactions { .. } => "get_recent_transactions",
+            Intent::TransferSol { .. } => "transfer_sol",
+            Intent::TransferSpl { .. } => "transfer_spl",
+            Intent::CreateTokenAccount => "create_token_account",
+            Intent::RequestAirdrop { .. } => "request_airdrop",
+        }
+    }
+
+    pub fn to_address(&self) -> Option<&str> {
+        match self {
+            Intent::TransferSol { to, .. } => Some(to),
+            Intent::TransferSpl { to, .. } => Some(to),
+            _ => None,
+        }
+    }
+
+    /// Canonical amount as a decimal string (SOL: 9 places, USDC: 6 places).
+    pub fn amount_str(&self) -> Option<String> {
+        match self {
+            Intent::TransferSol { lamports, .. } => Some(lamports_to_string(*lamports, SOL_DECIMALS)),
+            Intent::TransferSpl { micros, .. } => {
+                Some(micros_to_string(*micros, USDC_DECIMALS))
+            }
+            Intent::RequestAirdrop { lamports, .. } => {
+                Some(lamports_to_string(*lamports, SOL_DECIMALS))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn limit(&self) -> Option<u8> {
+        match self {
+            Intent::GetRecentTransactions { limit } => Some(*limit),
+            _ => None,
+        }
+    }
+}
+
+/// Format lamports as a SOL decimal string (9 decimals), stripping trailing zeros.
+fn lamports_to_string(lamports: u64, decimals: u32) -> String {
+    let scale = 10u64.pow(decimals);
+    let whole = lamports / scale;
+    let frac = lamports % scale;
+    if frac == 0 {
+        return whole.to_string();
+    }
+    let frac_str = format!("{frac:0decimals$}", decimals = decimals as usize);
+    let trimmed = frac_str.trim_end_matches('0');
+    format!("{whole}.{trimmed}")
+}
+
+/// Format micros as a USDC decimal string (6 decimals), stripping trailing zeros.
+fn micros_to_string(micros: u64, decimals: u32) -> String {
+    lamports_to_string(micros, decimals)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caps {
     pub max_lamports: u64,
