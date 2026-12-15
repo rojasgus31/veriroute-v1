@@ -214,6 +214,15 @@ where
     }
 }
 
+/// How long to wait before retrying a 429: the Retry-After header when it is a plain
+/// number of seconds (clamped to 1..=20), otherwise a short backoff by attempt.
+fn retry_delay(retry_after: Option<&str>, attempt: usize) -> Duration {
+    if let Some(secs) = retry_after.and_then(|v| v.trim().parse::<u64>().ok()) {
+        return Duration::from_secs(secs.clamp(1, 20));
+    }
+    Duration::from_secs([3, 8, 15].get(attempt).copied().unwrap_or(15))
+}
+
 /// OpenRouter's own explanation from an error body, as one short plain-text line.
 fn upstream_detail(body: &[u8]) -> Option<String> {
     let error = serde_json::from_slice::<Value>(body).ok()?;
@@ -234,7 +243,7 @@ fn upstream_detail(body: &[u8]) -> Option<String> {
 
 fn upstream_status_error(
     status: StatusCode,
-    request: OpenRouterRequest<'_>,
+    request: &OpenRouterRequest<'_>,
     detail: Option<String>,
 ) -> GatewayError {
     match status {
@@ -272,39 +281,58 @@ async fn openrouter_json(
         || GatewayError::UpstreamFailure("OpenRouter returned an incomplete response".into());
     let unavailable = || GatewayError::UpstreamFailure("Could not reach OpenRouter".into());
     let client = CLIENT.as_ref().map_err(|_| unavailable())?;
-    let request = match operation {
-        OpenRouterRequest::Chat(body) => client
-            .post(format!("{BASE}/chat/completions"))
-            .json(body)
-            .bearer_auth(key),
-        OpenRouterRequest::AccountCatalog => client
-            .get(format!("{BASE}/models/user"))
-            .query(&[
-                ("input_modalities", "text"),
-                ("output_modalities", "text"),
-                ("endpoints", "/api/v1/chat/completions"),
-            ])
-            .bearer_auth(key),
-        OpenRouterRequest::RetentionCatalog => client.get(format!("{BASE}/endpoints/zdr")),
+    // Free-pool 429s are often per-minute upstream limits that clear in seconds; ride them
+    // out here (honoring Retry-After) instead of failing the user's first attempt.
+    let max_retries = match operation {
+        OpenRouterRequest::Chat(_) => 3,
+        _ => 1,
     };
-    let response = request.send().await.map_err(|_| unavailable())?;
-    if !response.status().is_success() {
+    let mut attempt = 0usize;
+    loop {
+        let request = match &operation {
+            OpenRouterRequest::Chat(body) => client
+                .post(format!("{BASE}/chat/completions"))
+                .json(body)
+                .bearer_auth(key),
+            OpenRouterRequest::AccountCatalog => client
+                .get(format!("{BASE}/models/user"))
+                .query(&[
+                    ("input_modalities", "text"),
+                    ("output_modalities", "text"),
+                    ("endpoints", "/api/v1/chat/completions"),
+                ])
+                .bearer_auth(key),
+            OpenRouterRequest::RetentionCatalog => client.get(format!("{BASE}/endpoints/zdr")),
+        };
+        let response = request.send().await.map_err(|_| unavailable())?;
+        if response.status().is_success() {
+            let mut chunks = response.bytes_stream();
+            let mut bytes = BytesMut::new();
+            while let Some(chunk) = chunks.next().await {
+                let chunk = chunk.map_err(|_| invalid())?;
+                if bytes.len() + chunk.len() > RESPONSE_LIMIT {
+                    return Err(invalid());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            return serde_json::from_slice(&bytes).map_err(|_| invalid());
+        }
         let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         // Only the start of an error body is needed to explain the failure.
         let body = response.bytes().await.unwrap_or_default();
-        let detail = upstream_detail(&body[..body.len().min(16 * 1024)]);
-        return Err(upstream_status_error(status, operation, detail));
-    }
-    let mut chunks = response.bytes_stream();
-    let mut bytes = BytesMut::new();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk.map_err(|_| invalid())?;
-        if bytes.len() + chunk.len() > RESPONSE_LIMIT {
-            return Err(invalid());
+        if status != StatusCode::TOO_MANY_REQUESTS || attempt >= max_retries {
+            let detail = upstream_detail(&body[..body.len().min(16 * 1024)]);
+            return Err(upstream_status_error(status, &operation, detail));
         }
-        bytes.extend_from_slice(&chunk);
+        let delay = retry_delay(retry_after.as_deref(), attempt);
+        attempt += 1;
+        tokio::time::sleep(delay).await;
     }
-    serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 
 /// Zero-retention endpoint rows that are also zero-priced, as `(model_id, status, safety)`.
@@ -419,9 +447,23 @@ async fn account_catalog(
             }
         }
     }
-    let models = fetch_catalog(key, zdr_requested).await?;
+    let models = match fetch_catalog(key, zdr_requested).await {
+        Ok(models) => models,
+        Err(e @ GatewayError::UpstreamRateLimited(_)) => {
+            // A rate-limited catalog refresh should not break chat: serve the last good
+            // list (kept for ten minutes) instead of failing every model.
+            let cache = CATALOGS.lock().expect("catalog cache lock poisoned");
+            if let Some((fetched, models)) = cache.get(&cache_key) {
+                if fetched.elapsed() < Duration::from_secs(600) {
+                    return Ok(models.clone());
+                }
+            }
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
     let mut cache = CATALOGS.lock().expect("catalog cache lock poisoned");
-    cache.retain(|_, (fetched, _)| fetched.elapsed() < CATALOG_TTL);
+    cache.retain(|_, (fetched, _)| fetched.elapsed() < Duration::from_secs(600));
     if cache.len() < 64 {
         cache.insert(cache_key, (Instant::now(), models.clone()));
     }
@@ -756,11 +798,24 @@ mod tests {
         let payload = chat_payload("t/up:free", "hi", true, false);
         let message = upstream_status_error(
             StatusCode::TOO_MANY_REQUESTS,
-            OpenRouterRequest::Chat(&payload),
+            &OpenRouterRequest::Chat(&payload),
             Some("busy".into()),
         )
         .to_string();
         assert!(message.contains("zero-retention endpoint"));
+    }
+
+    #[test]
+    fn retry_delay_honors_retry_after_and_clamps() {
+        assert_eq!(retry_delay(Some("7"), 0), Duration::from_secs(7));
+        assert_eq!(retry_delay(Some(" 2 "), 0), Duration::from_secs(2));
+        assert_eq!(retry_delay(Some("999"), 0), Duration::from_secs(20));
+        assert_eq!(retry_delay(Some("0"), 0), Duration::from_secs(1));
+        assert_eq!(retry_delay(None, 0), Duration::from_secs(3));
+        assert_eq!(retry_delay(None, 1), Duration::from_secs(8));
+        assert_eq!(retry_delay(None, 2), Duration::from_secs(15));
+        assert_eq!(retry_delay(Some("soon"), 1), Duration::from_secs(8));
+        assert_eq!(retry_delay(Some("Wed, 21 Oct 2015 07:28:00 GMT"), 2), Duration::from_secs(15));
     }
 
     #[tokio::test]
@@ -796,7 +851,7 @@ mod tests {
         let payload = chat_payload("google/gemma:free", "hi", false, false);
         let chat = upstream_status_error(
             StatusCode::TOO_MANY_REQUESTS,
-            OpenRouterRequest::Chat(&payload),
+            &OpenRouterRequest::Chat(&payload),
             Some(detail),
         )
         .to_string();
@@ -804,7 +859,7 @@ mod tests {
         assert!(chat.contains("shared free pool"));
         let list = upstream_status_error(
             StatusCode::TOO_MANY_REQUESTS,
-            OpenRouterRequest::AccountCatalog,
+            &OpenRouterRequest::AccountCatalog,
             None,
         )
         .to_string();
@@ -850,9 +905,10 @@ mod tests {
             models.iter().find(|m| m.id == "test/paid").unwrap().status,
             "paid"
         );
+        let payload = chat_payload("test/no-route:free", "hi", true, false);
         let error = upstream_status_error(
             StatusCode::NOT_FOUND,
-            OpenRouterRequest::Chat(&chat_payload("test/no-route:free", "hi", true, false)),
+            &OpenRouterRequest::Chat(&payload),
             None,
         );
         assert!(error
