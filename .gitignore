@@ -24,3 +24,5 @@ __pycache__/
 **/__pycache__/
 *.egg-info/
 ml/*.egg-info/
+
+.superpowers/
