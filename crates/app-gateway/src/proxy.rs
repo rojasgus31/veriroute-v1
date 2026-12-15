@@ -538,6 +538,8 @@ pub struct AppState {
     solana_verifier: Arc<dyn SolanaRpcVerifier>,
     authority_signer: Arc<dyn AuthoritySigner>,
     operator_keys: RwLock<HashMap<String, String>>,
+    /// Where keys entered in the Studio are kept, encrypted, so a restart does not lose them.
+    secret_vault: Option<crate::secrets::SecretVault>,
     admin_token: RwLock<Option<String>>,
     db: Mutex<Database>,
     json_cache: TtlCache<String, Value>,
@@ -615,6 +617,7 @@ impl AppState {
             solana_verifier,
             authority_signer,
             operator_keys: RwLock::new(load_initial_operator_keys()),
+            secret_vault: None,
             admin_token: RwLock::new(load_initial_admin_token()),
             db: Mutex::new(db),
             json_cache: TtlCache::new(Duration::from_secs(DEFAULT_CACHE_TTL_SECS), 128),
@@ -627,6 +630,18 @@ impl AppState {
                 .map(|address| address.to_canonical())
                 .collect(),
         }
+    }
+
+    /// Restores saved keys (they win over the environment, being the newer choice) and saves
+    /// every key set from now on.
+    pub fn with_secret_vault(mut self, vault: crate::secrets::SecretVault) -> Self {
+        let restored = vault.load_all();
+        let map = self.operator_keys.get_mut().expect("operator keys lock");
+        for (name, value) in restored {
+            map.insert(name, value);
+        }
+        self.secret_vault = Some(vault);
+        self
     }
 
     pub fn brand(&self) -> &BrandConfig {
@@ -729,6 +744,12 @@ impl AppState {
             guard.insert(env_name.to_string(), trimmed.to_string());
         }
         drop(guard);
+        if let Some(vault) = &self.secret_vault {
+            if let Err(error) = vault.save(env_name, trimmed) {
+                // The key still works until restart; the next entry tries again.
+                eprintln!("could not save {env_name} for the next restart: {error}");
+            }
+        }
         self.invalidate_cache("v1_models");
         self.invalidate_cache("v1_leaderboard");
     }

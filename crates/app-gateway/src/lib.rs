@@ -6,6 +6,7 @@ pub mod ledger;
 mod marketplace;
 mod openrouter;
 mod receipts;
+pub mod secrets;
 pub mod proxy;
 pub mod studio_ui;
 pub mod verification;

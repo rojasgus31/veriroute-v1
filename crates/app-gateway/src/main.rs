@@ -26,7 +26,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let cloud_port_env = std::env::var("PORT").ok().and_then(|v| v.parse::<u16>().ok());
+    let cloud_port_env = std::env::var("PORT")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok());
     let port: u16 = std::env::var("GATEWAY_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -47,11 +49,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app_name = brand.app_name.clone();
     let cluster = brand.solana_cluster.as_str();
 
-    let state = Arc::new(AppState::new(brand, db));
+    let mut state = AppState::new(brand, db);
+    match app_gateway::secrets::SecretVault::open(std::path::Path::new(&db_path)) {
+        Ok(vault) => state = state.with_secret_vault(vault),
+        Err(error) => eprintln!("provider keys will not survive a restart: {error}"),
+    }
+    let state = Arc::new(state);
     let router = build_router(state);
 
     let listener = TcpListener::bind(addr).await?;
     println!("{app_name} gateway listening on {addr} (cluster: {cluster})");
-    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
