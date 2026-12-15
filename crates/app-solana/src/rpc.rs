@@ -249,18 +249,16 @@ fn extract_micros_from_info(info: &Value) -> Option<i64> {
     Some(scale_raw_token_amount_to_micros(raw, 6))
 }
 
-pub fn parse_get_balance(response: &Value) -> Result<u64, SolanaError> {
-    response
-        .get("result")
-        .and_then(|v| v.get("value"))
+pub fn parse_get_balance(result: &Value) -> Result<u64, SolanaError> {
+    result
+        .get("value")
         .and_then(|v| v.as_u64())
         .ok_or_else(|| SolanaError::InvalidInstruction("getBalance response missing value".into()))
 }
 
-pub fn parse_get_token_balances(response: &Value) -> Result<Vec<TokenBalance>, SolanaError> {
-    let accounts = response
-        .get("result")
-        .and_then(|v| v.get("value"))
+pub fn parse_get_token_balances(result: &Value) -> Result<Vec<TokenBalance>, SolanaError> {
+    let accounts = result
+        .get("value")
         .and_then(|v| v.as_array())
         .ok_or_else(|| {
             SolanaError::InvalidInstruction(
@@ -306,15 +304,12 @@ pub fn parse_get_token_balances(response: &Value) -> Result<Vec<TokenBalance>, S
 }
 
 pub fn parse_get_recent_signatures(
-    response: &Value,
+    result: &Value,
     limit: u8,
 ) -> Result<Vec<SignatureInfo>, SolanaError> {
-    let arr = response
-        .get("result")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| {
-            SolanaError::InvalidInstruction("getSignaturesForAddress response missing array".into())
-        })?;
+    let arr = result.as_array().ok_or_else(|| {
+        SolanaError::InvalidInstruction("getSignaturesForAddress response missing array".into())
+    })?;
     let limit = limit.min(5) as usize;
     let mut out = Vec::new();
     for entry in arr.iter().take(limit) {
@@ -337,13 +332,10 @@ pub fn parse_get_recent_signatures(
     Ok(out)
 }
 
-pub fn parse_simulate_transaction(response: &Value) -> Result<SimulationOutcome, SolanaError> {
-    let value = response
-        .get("result")
-        .and_then(|v| v.get("value"))
-        .ok_or_else(|| {
-            SolanaError::InvalidInstruction("simulateTransaction response missing value".into())
-        })?;
+pub fn parse_simulate_transaction(result: &Value) -> Result<SimulationOutcome, SolanaError> {
+    let value = result.get("value").ok_or_else(|| {
+        SolanaError::InvalidInstruction("simulateTransaction response missing value".into())
+    })?;
     let err = value.get("err");
     let ok = err.is_none() || err.unwrap().is_null();
     let error = err
@@ -370,6 +362,9 @@ pub fn parse_simulate_transaction(response: &Value) -> Result<SimulationOutcome,
         .unwrap_or(&vec![])
         .iter()
         .map(|acct| {
+            if acct.is_null() {
+                return None;
+            }
             let lamports = acct.get("lamports").and_then(|v| v.as_u64()).unwrap_or(0);
             let token_raw_amount = acct
                 .get("data")

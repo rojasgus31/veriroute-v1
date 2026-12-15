@@ -267,7 +267,7 @@ export function WalletActionCard({
             >
               Approve and sign
             </PendingButton>
-            <Button variant="outline" className={TAP} disabled={expired || status === "signing"} onClick={() => setStatus("cancelled")}>
+            <Button variant="outline" className={TAP} disabled={status === "signing"} onClick={() => setStatus("cancelled")}>
               Cancel
             </Button>
           </div>

@@ -100,7 +100,7 @@ fn app_state() -> (Arc<AppState>, Arc<MockSolanaVerifier>) {
 #[tokio::test]
 async fn get_balance_is_rendered_by_sunroute() {
     let (state, verifier) = app_state();
-    verifier.set_balance(WALLET, 7_000_000);
+    verifier.set_balance(WALLET, 7_000_000_000);
     let action = run_intent(
         &state,
         Intent::GetBalance,
@@ -114,7 +114,7 @@ async fn get_balance_is_rendered_by_sunroute() {
             assert_eq!(title, "Devnet balance");
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].0, "Balance");
-            assert_eq!(rows[0].1, "7.000000 SOL");
+            assert_eq!(rows[0].1, "7 SOL");
         }
         _ => panic!("expected Read, got {:?}", action),
     }
@@ -257,7 +257,13 @@ async fn transfer_spl_to_missing_account_shows_extra_rent() {
 async fn create_token_account_when_it_exists_is_blocked() {
     let (state, verifier) = app_state();
     verifier.set_balance(WALLET, 10_000_000_000);
-    verifier.set_account_exists(WALLET, true);
+    let (ata, _) = app_solana::derive_associated_token_address(
+        WALLET,
+        DEVNET_USDC_MINT,
+        app_solana::SPL_TOKEN_PROGRAM_ID,
+    )
+    .unwrap();
+    verifier.set_account_exists(&ata, true);
     verifier.set_simulation(Ok(SimulationOutcome {
         ok: true,
         error: None,
@@ -447,7 +453,7 @@ async fn read_results_never_include_chain_text() {
         WalletAction::Read { rows, .. } => {
             let row_text: String = rows.iter().map(|(k, v)| format!("{k}:{v}")).collect();
             assert!(!row_text.contains("mint"), "mint must not appear: {row_text}");
-            assert!(row_text.contains("1.250000"));
+            assert!(row_text.contains("1.25"), "amount with its own decimals: {row_text}");
         }
         _ => panic!("expected Read, got {:?}", action),
     }
@@ -473,7 +479,7 @@ async fn plain_reply_has_no_wallet_action() {
 #[tokio::test]
 async fn valid_balance_intent_returns_read() {
     let (state, verifier) = app_state();
-    verifier.set_balance(WALLET, 7_000_000);
+    verifier.set_balance(WALLET, 7_000_000_000);
     let action = wallet_action_for_reply(
         &state,
         r#"{"action":"get_balance"}"#,
@@ -486,7 +492,7 @@ async fn valid_balance_intent_returns_read() {
     match action {
         Some(WalletAction::Read { title, rows }) => {
             assert_eq!(title, "Devnet balance");
-            assert_eq!(rows[0].1, "7.000000 SOL");
+            assert_eq!(rows[0].1, "7 SOL");
         }
         other => panic!("expected Read, got {:?}", other),
     }
@@ -504,7 +510,12 @@ async fn recipient_not_in_prompt_is_rejected_not_proposed() {
         NOW,
     )
     .await;
-    assert!(action.is_none());
+    match action {
+        Some(WalletAction::Rejected { reason }) => {
+            assert!(reason.contains("does not appear"), "{reason}");
+        }
+        other => panic!("expected Rejected, got {:?}", other),
+    }
 }
 
 #[tokio::test]
@@ -519,13 +530,18 @@ async fn two_intents_is_rejected() {
         NOW,
     )
     .await;
-    assert!(action.is_none());
+    match action {
+        Some(WalletAction::Rejected { reason }) => {
+            assert!(reason.contains("more than one action"), "{reason}");
+        }
+        other => panic!("expected Rejected, got {:?}", other),
+    }
 }
 
 #[tokio::test]
 async fn prose_around_one_intent_proposes() {
     let (state, verifier) = app_state();
-    verifier.set_balance(WALLET, 7_000_000);
+    verifier.set_balance(WALLET, 7_000_000_000);
     let action = wallet_action_for_reply(
         &state,
         "Sure! Here is your balance: {\"action\":\"get_balance\"} Hope that helps!",
@@ -613,5 +629,57 @@ async fn wallet_tools_without_wallet_is_400() {
         "wallet_tools": true,
     });
     let (status, _) = post_studio(&router, "/v1/studio/openrouter/chat", body).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn airdrop_daily_limit_per_ip_across_wallets() {
+    let (state, verifier) = app_state();
+    verifier.set_airdrop(Ok("airsig".into()));
+    let ip = "203.0.113.7";
+    for i in 1..=5u8 {
+        let wallet = bs58::encode([i; 32]).into_string();
+        let action = run_intent(
+            &state,
+            Intent::RequestAirdrop { lamports: 1_000_000 },
+            &wallet,
+            Some(ip),
+            NOW + i as i64,
+        )
+        .await;
+        assert!(
+            matches!(action, WalletAction::Read { .. }),
+            "request {i} should succeed: {action:?}"
+        );
+    }
+    let sixth = bs58::encode([99u8; 32]).into_string();
+    let action = run_intent(
+        &state,
+        Intent::RequestAirdrop { lamports: 1_000_000 },
+        &sixth,
+        Some(ip),
+        NOW + 60,
+    )
+    .await;
+    match action {
+        WalletAction::Blocked { reason } => assert!(reason.contains("five requests"), "{reason}"),
+        other => panic!("expected Blocked, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn refresh_ignores_client_supplied_now() {
+    let (state, _) = app_state();
+    let router = build_router(state.clone());
+    let signer = state.authority_signer();
+    // Expired long ago (2023); a client claiming now=0 must not resurrect it.
+    let token = app_gateway::wallet_actions::token::mint_token(
+        signer,
+        &Intent::GetBalance,
+        WALLET,
+        NOW - 10,
+    );
+    let body = json!({"token": token, "wallet": WALLET, "now": 0});
+    let (status, _) = post_studio(&router, "/v1/wallet-actions/refresh", body).await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
 }

@@ -53,10 +53,10 @@ impl Intent {
     /// Canonical amount as a decimal string (SOL: 9 places, USDC: 6 places).
     pub fn amount_str(&self) -> Option<String> {
         match self {
-            Intent::TransferSol { lamports, .. } => Some(lamports_to_string(*lamports, SOL_DECIMALS)),
-            Intent::TransferSpl { micros, .. } => {
-                Some(micros_to_string(*micros, USDC_DECIMALS))
+            Intent::TransferSol { lamports, .. } => {
+                Some(lamports_to_string(*lamports, SOL_DECIMALS))
             }
+            Intent::TransferSpl { micros, .. } => Some(micros_to_string(*micros, USDC_DECIMALS)),
             Intent::RequestAirdrop { lamports, .. } => {
                 Some(lamports_to_string(*lamports, SOL_DECIMALS))
             }
@@ -284,18 +284,23 @@ fn recipient(
     user_message: &str,
     wallet: &str,
 ) -> Result<String, RejectReason> {
-    let to = map
+    let to_raw = map
         .get("to")
         .and_then(Value::as_str)
         .ok_or(RejectReason::Malformed)?;
-    decode_pubkey_32(to, "recipient").map_err(|_| RejectReason::Malformed)?;
-    if !contains_whole_token(user_message, to) {
+    let bytes = decode_pubkey_32(to_raw, "recipient").map_err(|_| RejectReason::Malformed)?;
+    // Canonical form: re-encode, so padded/non-canonical spellings collapse to one address.
+    let to = bs58::encode(bytes).into_string();
+    if !contains_whole_token(user_message, &to) {
         return Err(RejectReason::AddressNotInUserMessage);
     }
-    if to == wallet {
+    let wallet_canonical = decode_pubkey_32(wallet, "wallet")
+        .map(|b| bs58::encode(b).into_string())
+        .unwrap_or_else(|_| wallet.trim().to_string());
+    if to == wallet_canonical {
         return Err(RejectReason::SelfTransfer);
     }
-    Ok(to.to_string())
+    Ok(to)
 }
 
 fn amount(
@@ -501,10 +506,14 @@ mod tests {
             validate_intent(&sol(OTHER, "0.1"), &msg, WALLET, &CAPS),
             Err(RejectReason::AddressNotInUserMessage)
         );
-        // whitespace-padded model address
+        // whitespace-padded model address canonicalizes to the same address
         let padded = format!(" {OTHER}");
-        assert!(
-            validate_intent(&sol(&padded, "0.1"), &format!("to {OTHER}"), WALLET, &CAPS).is_err()
+        assert_eq!(
+            validate_intent(&sol(&padded, "0.1"), &format!("to {OTHER}"), WALLET, &CAPS),
+            Ok(Intent::TransferSol {
+                to: OTHER.to_string(),
+                lamports: 100_000_000
+            })
         );
         // Unicode homoglyph in the user's message (Cyrillic 'о' for 'o')
         let homoglyph = OTHER.replacen('o', "\u{043e}", 1);

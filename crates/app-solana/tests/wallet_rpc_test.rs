@@ -10,17 +10,12 @@ const MINT: &str = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
 const ATA: &str = "6FLzR1MfsZyBGwKTfTxt4b6MPKuXTw4qiWfuNUfeSLNG";
 
 fn balance_response(lamports: u64) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "result": {"context": {"slot": 1}, "value": lamports},
-        "id": 1
-    })
+    // rpc_call returns the unwrapped `result` object.
+    json!({"context": {"slot": 1}, "value": lamports})
 }
 
 fn token_balances_response() -> Value {
     json!({
-        "jsonrpc": "2.0",
-        "result": {
             "context": {"slot": 2},
             "value": [
                 {
@@ -54,27 +49,19 @@ fn token_balances_response() -> Value {
                     }
                 }
             ]
-        },
-        "id": 2
     })
 }
 
 fn signatures_response() -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "result": [
+    json!([
             {"signature": "sig1", "slot": 100, "blockTime": 1700000000, "err": null},
             {"signature": "sig2", "slot": 99, "blockTime": null, "err": {"InstructionError": [0, "x"]}},
             {"signature": "sig3", "slot": 98, "blockTime": 1699999999, "err": null}
-        ],
-        "id": 3
-    })
+        ])
 }
 
 fn simulate_success_response() -> Value {
     json!({
-        "jsonrpc": "2.0",
-        "result": {
             "context": {"slot": 3},
             "value": {
                 "err": null,
@@ -84,23 +71,17 @@ fn simulate_success_response() -> Value {
                     {"lamports": 1000000}
                 ]
             }
-        },
-        "id": 4
     })
 }
 
 fn simulate_error_response() -> Value {
     json!({
-        "jsonrpc": "2.0",
-        "result": {
             "context": {"slot": 3},
             "value": {
                 "err": {"InstructionError": [0, "Custom(6000)"]},
                 "logs": ["Program log: Insufficient funds"],
                 "accounts": []
             }
-        },
-        "id": 4
     })
 }
 
@@ -115,7 +96,7 @@ fn parse_get_balance_extracts_lamports() {
 #[test]
 fn parse_get_balance_missing_value_is_error() {
     assert!(
-        parse_get_balance(&json!({"jsonrpc":"2.0","result":{"context":{"slot":1}},"id":1}))
+        parse_get_balance(&json!({"context":{"slot":1}}))
             .is_err()
     );
 }
@@ -143,7 +124,7 @@ fn parse_get_token_balances_limits_to_twenty() {
             }
         }));
     }
-    let resp = json!({"jsonrpc":"2.0","result":{"context":{"slot":1},"value": accounts},"id":1});
+    let resp = json!({"context":{"slot":1},"value": accounts});
     let bals = parse_get_token_balances(&resp).unwrap();
     assert_eq!(bals.len(), 20, "cap at 20 entries");
 }
@@ -174,7 +155,7 @@ fn parse_get_recent_signatures_clamps_limit() {
 #[test]
 fn parse_get_recent_signatures_empty() {
     let sigs =
-        parse_get_recent_signatures(&json!({"jsonrpc":"2.0","result":[],"id":1}), 5).unwrap();
+        parse_get_recent_signatures(&json!([]), 5).unwrap();
     assert!(sigs.is_empty());
 }
 
@@ -217,9 +198,7 @@ fn parse_simulate_transaction_caps_logs_at_twenty_and_200_chars() {
         arr.push(json!(format!("log line {:03} {}", i, "x".repeat(300))));
     }
     let resp = json!({
-        "jsonrpc": "2.0",
-        "result": {"context": {"slot": 1}, "value": {"err": null, "logs": logs, "accounts": []}},
-        "id": 1
+            "context": {"slot": 1}, "value": {"err": null, "logs": logs, "accounts": []}
     });
     let out = parse_simulate_transaction(&resp).unwrap();
     assert_eq!(out.logs.len(), 20);

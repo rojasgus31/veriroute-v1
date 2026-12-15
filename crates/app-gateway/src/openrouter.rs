@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::{
-    extract::{Query, State},
+    extract::{ConnectInfo, Query, State},
     http::{header, HeaderMap, StatusCode},
     Json,
 };
@@ -13,6 +13,7 @@ use bytes::BytesMut;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::net::SocketAddr;
 
 use crate::{proxy::extract_bearer_token, AppState, GatewayError};
 
@@ -518,9 +519,20 @@ pub(crate) fn reply_facts(response: &Value) -> Option<ReplyFacts> {
 
 pub(crate) async fn chat(
     State(state): State<Arc<AppState>>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     Json(input): Json<Prompt>,
 ) -> Result<([(header::HeaderName, &'static str); 1], Json<Value>), GatewayError> {
+    let client_ip = connect_info
+        .and_then(|ConnectInfo(peer)| {
+            crate::proxy::marketplace_client_ip(
+                peer.ip(),
+                &headers,
+                &state.marketplace_trusted_proxies,
+            )
+            .ok()
+        })
+        .map(|ip| ip.to_string());
     let key = openrouter_key(&headers)?;
     let prompt = input.prompt.trim();
     if prompt.is_empty() || prompt.len() > 16_000 {
@@ -560,7 +572,12 @@ pub(crate) async fn chat(
         ));
     }
     let started = Instant::now();
-    let payload = chat_payload(&input.model, prompt, input.zdr_requested, input.wallet_tools);
+    let payload = chat_payload(
+        &input.model,
+        prompt,
+        input.zdr_requested,
+        input.wallet_tools,
+    );
     let response = retry_once_on_rate_limit(Duration::from_secs(3), || {
         openrouter_json(&key, OpenRouterRequest::Chat(&payload))
     })
@@ -601,12 +618,13 @@ pub(crate) async fn chat(
                 &facts.text,
                 prompt,
                 wallet.as_deref().unwrap_or(""),
-                None,
+                client_ip.as_deref(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
                     .as_secs() as i64,
-            ).await
+            )
+            .await
             {
                 result["wallet_action"] = serde_json::to_value(&action).unwrap();
             }
@@ -698,9 +716,11 @@ mod tests {
 
     #[test]
     fn retention_routing_is_opt_in_and_receipt_preserves_missing_evidence() {
-        assert!(chat_payload("maker/model:free", "Hello", false, false)["provider"]
-            .get("zdr")
-            .is_none());
+        assert!(
+            chat_payload("maker/model:free", "Hello", false, false)["provider"]
+                .get("zdr")
+                .is_none()
+        );
         assert_eq!(
             chat_payload("maker/model:free", "Hello", true, false)["provider"]["zdr"],
             true

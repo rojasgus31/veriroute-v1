@@ -633,7 +633,7 @@ pub struct AppState {
     /// Wallet-action RPC work (reads, simulation, airdrops). Separate from receipts so a burst of
     /// checks can't starve action previews.
     pub(crate) wallet_action_slots: Arc<Semaphore>,
-    marketplace_trusted_proxies: Vec<IpAddr>,
+    pub(crate) marketplace_trusted_proxies: Vec<IpAddr>,
     brand: BrandConfig,
     solana_cfg: SolanaSettlementConfig,
     solana_verifier: Arc<dyn SolanaRpcVerifier>,
@@ -1768,7 +1768,7 @@ async fn issue_marketplace_session(
     ))
 }
 
-fn marketplace_client_ip(
+pub(crate) fn marketplace_client_ip(
     peer: IpAddr,
     headers: &HeaderMap,
     trusted_proxies: &[IpAddr],

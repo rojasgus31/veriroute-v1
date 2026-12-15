@@ -1,13 +1,16 @@
 //! Airdrop rate limiting: one request per wallet per rolling hour, five per source IP per day.
 //! Subjects are stored as SHA-256 hashes so the raw wallet/IP is never written to the database.
+//! Checks fail closed: a storage error refuses the request instead of silently allowing it.
 
 use app_db::Database;
+use rusqlite::params;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RejectReasonLimit {
     WalletHourly,
     IpDaily,
+    StorageError,
 }
 
 const WALLET_WINDOW_SECS: i64 = 3600;
@@ -21,61 +24,75 @@ fn subject(kind: &str, value: &str) -> String {
     hex::encode(Sha256::digest(input.as_bytes()))
 }
 
-/// Check and record an airdrop request. Returns `Err(RejectReasonLimit)` when a cap would be
-/// exceeded; otherwise records the request and returns `Ok(())`. Old rows (older than two days)
-/// are deleted on every write.
-pub fn check_and_record_airdrop(
+fn count_in_window(
+    db: &Database,
+    subject: &str,
+    kind: &str,
+    since: i64,
+) -> Result<i64, RejectReasonLimit> {
+    db.connection()
+        .query_row(
+            "SELECT COUNT(*) FROM airdrop_requests WHERE kind = ?1 AND subject = ?2 AND requested_at > ?3",
+            params![kind, subject, since],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|_| RejectReasonLimit::StorageError)
+}
+
+/// Check limits without recording anything. Call `record_airdrop` only after the faucet succeeds.
+pub fn check_airdrop_limits(
     db: &Database,
     wallet: &str,
     ip: Option<&str>,
     now: i64,
 ) -> Result<(), RejectReasonLimit> {
-    let conn = db.connection();
-    let wallet_subject = subject("wallet", wallet);
-
-    let wallet_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM airdrop_requests WHERE kind = 'wallet' AND subject = ?1 AND requested_at > ?2",
-            (&wallet_subject, &(now - WALLET_WINDOW_SECS)),
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    if wallet_count >= WALLET_LIMIT {
+    if count_in_window(
+        db,
+        &subject("wallet", wallet),
+        "wallet",
+        now - WALLET_WINDOW_SECS,
+    )? >= WALLET_LIMIT
+    {
         return Err(RejectReasonLimit::WalletHourly);
     }
-
     if let Some(ip) = ip {
-        let ip_subject = subject("ip", ip);
-        let ip_count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM airdrop_requests WHERE kind = 'ip' AND subject = ?1 AND requested_at > ?2",
-                (&ip_subject, &(now - IP_WINDOW_SECS)),
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
-        if ip_count >= IP_LIMIT {
+        if count_in_window(db, &subject("ip", ip), "ip", now - IP_WINDOW_SECS)? >= IP_LIMIT {
             return Err(RejectReasonLimit::IpDaily);
         }
     }
+    Ok(())
+}
 
-    // Record only after the check passes.
-    let _ = conn.execute(
+/// Record a successful airdrop (wallet + IP counters in one transaction) and prune old rows.
+/// The caller holds no lock across RPC calls; this takes the database lock only for the write.
+pub fn record_airdrop(
+    db: &Database,
+    wallet: &str,
+    ip: Option<&str>,
+    now: i64,
+) -> Result<(), RejectReasonLimit> {
+    let wallet_subject = subject("wallet", wallet);
+    let tx = db
+        .connection()
+        .unchecked_transaction()
+        .map_err(|_| RejectReasonLimit::StorageError)?;
+    tx.execute(
         "INSERT INTO airdrop_requests (kind, subject, requested_at) VALUES ('wallet', ?1, ?2)",
-        (&wallet_subject, now),
-    );
+        params![wallet_subject, now],
+    )
+    .map_err(|_| RejectReasonLimit::StorageError)?;
     if let Some(ip) = ip {
         let ip_subject = subject("ip", ip);
-        let _ = conn.execute(
+        tx.execute(
             "INSERT INTO airdrop_requests (kind, subject, requested_at) VALUES ('ip', ?1, ?2)",
-            (&ip_subject, now),
-        );
+            params![ip_subject, now],
+        )
+        .map_err(|_| RejectReasonLimit::StorageError)?;
     }
-
-    // Retention: drop anything older than two days.
-    let _ = conn.execute(
+    let _ = tx.execute(
         "DELETE FROM airdrop_requests WHERE requested_at < ?1",
-        (&(now - RETENTION_SECS),),
+        params![now - RETENTION_SECS],
     );
-
+    tx.commit().map_err(|_| RejectReasonLimit::StorageError)?;
     Ok(())
 }
