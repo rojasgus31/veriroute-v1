@@ -31,8 +31,9 @@ pub struct SignedAuditAttestation {
 }
 
 fn compute_payload_digest_hex(payload: &AuditAttestationPayload) -> Result<String, SolanaError> {
-    let canonical_bytes = serde_json::to_vec(payload)
-        .map_err(|e| SolanaError::InvalidInstruction(format!("attestation serialize error: {e}")))?;
+    let canonical_bytes = serde_json::to_vec(payload).map_err(|e| {
+        SolanaError::InvalidInstruction(format!("attestation serialize error: {e}"))
+    })?;
     let mut hasher = Sha256::new();
     hasher.update(&canonical_bytes);
     Ok(hex::encode(hasher.finalize()))

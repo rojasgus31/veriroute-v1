@@ -1,5 +1,6 @@
 pub mod attestation;
 pub mod channel;
+pub mod receipt;
 pub mod rpc;
 pub mod settlement;
 pub mod signer;
@@ -13,6 +14,11 @@ pub use attestation::{
     SignedAuditAttestation, AUDIT_ATTESTATION_SCHEMA,
 };
 pub use channel::{verify_and_claim_channel_voucher, ChannelAccountState, SignedChannelVoucher};
+pub use receipt::{
+    commit, new_salt, receipt_digest_hex, sign_receipt, verify_receipt, AuthorityKind,
+    PrivacyLevel, ReceiptFacts, ReceiptPayload, ReceiptPrivacy, ReceiptSource, SignedReceipt,
+    RECEIPT_SCHEMA,
+};
 pub use rpc::{
     parse_json_parsed_burn_tx, parse_json_parsed_usdc_transfer_tx, JsonRpcSolanaVerifier,
     MockSolanaVerifier, SolanaRpcVerifier, SolanaSettlementConfig, VerifiedBurnEvent,
@@ -36,7 +42,9 @@ pub enum SolanaError {
     #[error("replay detected for already-redeemed Solana signature: {0}")]
     ReplaySignature(String),
 
-    #[error("wallet ownership mismatch: API key belongs to {expected}, transaction signed by {actual}")]
+    #[error(
+        "wallet ownership mismatch: API key belongs to {expected}, transaction signed by {actual}"
+    )]
     WalletMismatch { expected: String, actual: String },
 
     #[error("invalid cryptographic signature or key encoding: {0}")]
@@ -51,7 +59,9 @@ pub enum SolanaError {
     #[error("invalid or missing SPL token instruction: {0}")]
     InvalidInstruction(String),
 
-    #[error("insufficient x402 payment: required {required_micros} micros, paid {paid_micros} micros")]
+    #[error(
+        "insufficient x402 payment: required {required_micros} micros, paid {paid_micros} micros"
+    )]
     InsufficientPayment {
         required_micros: i64,
         paid_micros: i64,

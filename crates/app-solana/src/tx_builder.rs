@@ -141,13 +141,11 @@ fn compile_legacy_transaction(
     // Keep fee_payer at index 0, then sort remaining accounts in Solana header order:
     // 1. Signer + Writable, 2. Signer + Readonly, 3. Non-signer + Writable, 4. Non-signer + Readonly
     let rest = &mut metas[1..];
-    rest.sort_by_key(|m| {
-        match (m.is_signer, m.is_writable) {
-            (true, true) => 0u8,
-            (true, false) => 1u8,
-            (false, true) => 2u8,
-            (false, false) => 3u8,
-        }
+    rest.sort_by_key(|m| match (m.is_signer, m.is_writable) {
+        (true, true) => 0u8,
+        (true, false) => 1u8,
+        (false, true) => 2u8,
+        (false, false) => 3u8,
     });
 
     let num_required_signatures = metas.iter().filter(|m| m.is_signer).count() as u8;
@@ -190,7 +188,8 @@ fn compile_legacy_transaction(
         message.extend_from_slice(&ix.data);
     }
 
-    let mut wire_tx = Vec::with_capacity(1 + 64 * (num_required_signatures as usize) + message.len());
+    let mut wire_tx =
+        Vec::with_capacity(1 + 64 * (num_required_signatures as usize) + message.len());
     encode_compact_u16(num_required_signatures as usize, &mut wire_tx);
     for _ in 0..num_required_signatures {
         wire_tx.extend_from_slice(&[0u8; 64]);

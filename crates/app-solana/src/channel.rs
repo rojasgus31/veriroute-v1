@@ -3,11 +3,7 @@ use app_db::{Database, SignaturePurpose};
 use rusqlite::{params, ErrorCode, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    settlement::ImmediateSqliteTx,
-    signer::verify_ed25519_signature,
-    SolanaError,
-};
+use crate::{settlement::ImmediateSqliteTx, signer::verify_ed25519_signature, SolanaError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelAccountState {

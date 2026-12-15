@@ -166,7 +166,10 @@ fn extract_micros_from_info(info: &Value) -> Option<i64> {
     if let Some(tok_amt) = info.get("tokenAmount") {
         let raw_str = tok_amt.get("amount")?.as_str()?;
         let raw: u128 = raw_str.parse().ok()?;
-        let decimals = tok_amt.get("decimals").and_then(|d| d.as_u64()).unwrap_or(6) as u32;
+        let decimals = tok_amt
+            .get("decimals")
+            .and_then(|d| d.as_u64())
+            .unwrap_or(6) as u32;
         return Some(scale_raw_token_amount_to_micros(raw, decimals));
     }
     let raw_str = info.get("amount")?.as_str()?;
@@ -426,7 +429,11 @@ impl SolanaRpcVerifier for JsonRpcSolanaVerifier {
     ) -> Pin<Box<dyn Future<Output = Result<VerifiedTransferEvent, SolanaError>> + Send + 'a>> {
         Box::pin(async move {
             let tx_json = self.fetch_parsed_tx(tx_signature).await?;
-            parse_json_parsed_usdc_transfer_tx(&tx_json, expected_usdc_mint, expected_destination_ata)
+            parse_json_parsed_usdc_transfer_tx(
+                &tx_json,
+                expected_usdc_mint,
+                expected_destination_ata,
+            )
         })
     }
 
@@ -442,7 +449,9 @@ impl SolanaRpcVerifier for JsonRpcSolanaVerifier {
                 .and_then(|b| b.as_str())
                 .map(ToOwned::to_owned)
                 .ok_or_else(|| {
-                    SolanaError::RpcError("missing blockhash in getLatestBlockhash RPC response".to_string())
+                    SolanaError::RpcError(
+                        "missing blockhash in getLatestBlockhash RPC response".to_string(),
+                    )
                 })
         })
     }
@@ -455,7 +464,10 @@ impl SolanaRpcVerifier for JsonRpcSolanaVerifier {
     ) -> Pin<Box<dyn Future<Output = Result<(), SolanaError>> + Send + 'a>> {
         Box::pin(async move {
             let sol_res = self
-                .rpc_call("getBalance", json!([payer_wallet, { "commitment": "confirmed" }]))
+                .rpc_call(
+                    "getBalance",
+                    json!([payer_wallet, { "commitment": "confirmed" }]),
+                )
                 .await?;
             let lamports = sol_res.get("value").and_then(|v| v.as_u64()).unwrap_or(0);
             if lamports < 10_000 {

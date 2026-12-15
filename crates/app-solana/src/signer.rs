@@ -12,11 +12,17 @@ pub trait AuthoritySigner: Send + Sync {
         let sig = self.sign_message(message)?;
         Ok(bs58::encode(sig).into_string())
     }
+
+    /// True when signing with the built-in, publicly known development seed.
+    fn is_dev_key(&self) -> bool {
+        false
+    }
 }
 
 pub struct LocalKeypairSigner {
     signing_key: SigningKey,
     pubkey_b58: String,
+    dev: bool,
 }
 
 impl LocalKeypairSigner {
@@ -26,6 +32,18 @@ impl LocalKeypairSigner {
         Self {
             signing_key,
             pubkey_b58,
+            dev: false,
+        }
+    }
+
+    /// A configured hex seed, or the public development seed when none is given.
+    pub fn from_optional_seed_hex(seed_hex: Option<&str>) -> Result<Self, SolanaError> {
+        match seed_hex.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(hex_str) => Self::from_hex_seed(hex_str),
+            None => Ok(Self {
+                dev: true,
+                ..Self::from_seed([0x56; 32])
+            }),
         }
     }
 
@@ -39,12 +57,26 @@ impl LocalKeypairSigner {
     }
 
     pub fn from_env_or_dev_default() -> Result<Self, SolanaError> {
-        if let Ok(seed_hex) = std::env::var("SOLANA_AUTHORITY_SEED_HEX") {
-            if !seed_hex.trim().is_empty() {
-                return Self::from_hex_seed(&seed_hex);
-            }
-        }
-        Ok(Self::from_seed([0x56; 32]))
+        Self::from_optional_seed_hex(std::env::var("SOLANA_AUTHORITY_SEED_HEX").ok().as_deref())
+    }
+}
+
+#[cfg(test)]
+mod dev_key_tests {
+    use super::*;
+
+    #[test]
+    fn dev_key_is_reported_only_for_the_fallback_seed() {
+        assert!(LocalKeypairSigner::from_optional_seed_hex(None)
+            .unwrap()
+            .is_dev_key());
+        assert!(LocalKeypairSigner::from_optional_seed_hex(Some("  "))
+            .unwrap()
+            .is_dev_key());
+        let configured =
+            LocalKeypairSigner::from_optional_seed_hex(Some(&"ab".repeat(32))).unwrap();
+        assert!(!configured.is_dev_key());
+        assert!(!LocalKeypairSigner::from_seed([3u8; 32]).is_dev_key());
     }
 }
 
@@ -56,6 +88,10 @@ impl AuthoritySigner for LocalKeypairSigner {
     fn sign_message(&self, message: &[u8]) -> Result<[u8; 64], SolanaError> {
         let sig = self.signing_key.sign(message);
         Ok(sig.to_bytes())
+    }
+
+    fn is_dev_key(&self) -> bool {
+        self.dev
     }
 }
 
