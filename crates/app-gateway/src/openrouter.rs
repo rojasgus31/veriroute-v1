@@ -1,6 +1,6 @@
 //! A personal, key-backed OpenRouter connection, separate from the free marketplace.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,11 @@ struct CatalogModel {
     input_per_million: Option<f64>,
     output_per_million: Option<f64>,
     status: &'static str,
+    /// Whether OpenRouter lists a healthy zero-priced zero-retention endpoint for this exact
+    /// model: `listed`, `degraded`, `none`, or `unknown` when the list was unavailable.
+    retention_route: &'static str,
+    /// OpenRouter flags the zero-retention endpoint as one that may keep prompts to prevent abuse.
+    safety_retention: Option<bool>,
 }
 
 fn zero_price(value: &str) -> bool {
@@ -115,6 +120,8 @@ fn catalog(payload: &Value) -> Option<Vec<CatalogModel>> {
                     .map(|price| price * 1_000_000.0)
                     .filter(|price| price.is_finite()),
                 status,
+                retention_route: "unknown",
+                safety_retention: None,
             })
         })
         .collect();
@@ -276,40 +283,47 @@ async fn openrouter_json(
     serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 
+/// Zero-retention endpoint rows that are also zero-priced, as `(model_id, status, safety)`.
+/// `/models?zdr=true` matches a model when ANY endpoint is zero-retention, which includes paid
+/// endpoints of a model whose free endpoint retains prompts. Only a zero-priced zero-retention
+/// endpoint of this exact model ID makes a free route.
+fn free_zero_retention_rows(payload: &Value) -> Option<Vec<(&str, i64, bool)>> {
+    let rows = payload["data"].as_array()?;
+    Some(
+        rows.iter()
+            .filter(|row| {
+                ["prompt", "completion"]
+                    .iter()
+                    .all(|field| row["pricing"][field].as_str().is_some_and(zero_price))
+            })
+            .filter_map(|row| {
+                Some((
+                    row["model_id"].as_str()?,
+                    row["status"].as_i64().unwrap_or(0),
+                    row["safety_retention"].as_bool().unwrap_or(false),
+                ))
+            })
+            .collect(),
+    )
+}
+
 fn restrict_to_retention_routes(
     models: &mut [CatalogModel],
     payload: &Value,
 ) -> Result<(), GatewayError> {
-    let rows = payload["data"].as_array().ok_or_else(|| {
+    let free_routes = free_zero_retention_rows(payload).ok_or_else(|| {
         GatewayError::UpstreamFailure(
             "OpenRouter did not return a retention-routing catalog".into(),
         )
     })?;
-    // `/models?zdr=true` matches a model when ANY endpoint is zero-retention, which includes
-    // paid endpoints of a model whose free endpoint retains prompts. Only a zero-priced
-    // zero-retention endpoint of this exact model ID makes a free route.
-    let free_routes: Vec<_> = rows
-        .iter()
-        .filter(|row| {
-            ["prompt", "completion"]
-                .iter()
-                .all(|field| row["pricing"][field].as_str().is_some_and(zero_price))
-        })
-        .filter_map(|row| {
-            Some((
-                row["model_id"].as_str()?,
-                row["status"].as_i64().unwrap_or(0),
-            ))
-        })
-        .collect();
     for model in models {
         if model.status != "free" {
             continue;
         }
         let healthy = free_routes
             .iter()
-            .filter(|(id, _)| *id == model.id)
-            .map(|(_, status)| *status == 0)
+            .filter(|(id, _, _)| *id == model.id)
+            .map(|(_, status, _)| *status == 0)
             .reduce(|any, ok| any || ok);
         model.status = match healthy {
             None => "retention_unavailable",
@@ -319,6 +333,45 @@ fn restrict_to_retention_routes(
         };
     }
     Ok(())
+}
+
+/// Records the zero-retention route facts on every free model without changing its status.
+/// `None` means the list could not be fetched, so the facts are unknown rather than absent.
+fn annotate_retention(models: &mut [CatalogModel], zdr_list: Option<&Value>) {
+    let routes = zdr_list.and_then(free_zero_retention_rows);
+    for model in models.iter_mut().filter(|model| model.status == "free") {
+        let Some(routes) = &routes else {
+            model.retention_route = "unknown";
+            model.safety_retention = None;
+            continue;
+        };
+        let mine: Vec<_> = routes.iter().filter(|(id, _, _)| *id == model.id).collect();
+        let healthy: Vec<_> = mine.iter().filter(|(_, status, _)| *status == 0).collect();
+        (model.retention_route, model.safety_retention) = if !healthy.is_empty() {
+            ("listed", Some(healthy.iter().any(|(_, _, safety)| *safety)))
+        } else if !mine.is_empty() {
+            ("degraded", None)
+        } else {
+            ("none", None)
+        };
+    }
+}
+
+const RETENTION_LIST_TTL: Duration = Duration::from_secs(600);
+type RetentionListCache = Mutex<Option<(Instant, Value)>>;
+static RETENTION_LIST: LazyLock<RetentionListCache> = LazyLock::new(|| Mutex::new(None));
+
+/// OpenRouter's public zero-retention endpoint list, shared by every connection and cached for
+/// ten minutes because it is large and doesn't depend on the caller's key.
+async fn retention_list() -> Result<Value, GatewayError> {
+    if let Some((fetched, list)) = RETENTION_LIST.lock().expect("retention list lock").as_ref() {
+        if fetched.elapsed() < RETENTION_LIST_TTL {
+            return Ok(list.clone());
+        }
+    }
+    let list = openrouter_json("", OpenRouterRequest::RetentionCatalog).await?;
+    *RETENTION_LIST.lock().expect("retention list lock") = Some((Instant::now(), list.clone()));
+    Ok(list)
 }
 
 const CATALOG_TTL: Duration = Duration::from_secs(60);
@@ -356,9 +409,17 @@ async fn fetch_catalog(key: &str, zdr_requested: bool) -> Result<Vec<CatalogMode
         .ok_or_else(|| {
             GatewayError::UpstreamFailure("OpenRouter did not return a model catalog".into())
         })?;
+    // Strict mode fails closed without the list; Standard only loses the badges.
+    let list = if zdr_requested {
+        Some(retention_list().await?)
+    } else {
+        retention_list().await.ok()
+    };
+    annotate_retention(&mut models, list.as_ref());
     if zdr_requested {
-        let routes = openrouter_json(key, OpenRouterRequest::RetentionCatalog).await?;
-        restrict_to_retention_routes(&mut models, &routes)?;
+        if let Some(list) = &list {
+            restrict_to_retention_routes(&mut models, list)?;
+        }
         models.sort_by_key(|model| model.status != "free");
     }
     Ok(models)
@@ -662,5 +723,77 @@ mod tests {
         assert!(error
             .to_string()
             .contains("kept your retention requirement"));
+    }
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+
+    fn free_models() -> Vec<CatalogModel> {
+        let data: Vec<Value> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|id| {
+                json!({
+                    "id": format!("t/{id}:free"),
+                    "pricing": {"prompt": "0", "completion": "0"}
+                })
+            })
+            .collect();
+        catalog(&json!({ "data": data })).unwrap()
+    }
+
+    fn zdr_rows() -> Value {
+        json!({"data": [
+            {"model_id": "t/a:free", "status": 0, "safety_retention": false,
+             "pricing": {"prompt": "0", "completion": "0"}},
+            {"model_id": "t/b:free", "status": -5, "safety_retention": false,
+             "pricing": {"prompt": "0", "completion": "0"}},
+            // d's only zero-retention endpoint is a paid one; its free endpoint is not listed.
+            {"model_id": "t/d:free", "status": 0, "safety_retention": false,
+             "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+        ]})
+    }
+
+    fn by_id<'a>(models: &'a [CatalogModel], id: &str) -> &'a CatalogModel {
+        models.iter().find(|model| model.id == id).unwrap()
+    }
+
+    #[test]
+    fn free_models_are_annotated_without_changing_status() {
+        let mut models = free_models();
+        annotate_retention(&mut models, Some(&zdr_rows()));
+        assert_eq!(by_id(&models, "t/a:free").retention_route, "listed");
+        assert_eq!(by_id(&models, "t/b:free").retention_route, "degraded");
+        assert_eq!(by_id(&models, "t/c:free").retention_route, "none");
+        assert_eq!(by_id(&models, "t/d:free").retention_route, "none");
+        assert!(models.iter().all(|model| model.status == "free"));
+        let json = serde_json::to_value(by_id(&models, "t/a:free")).unwrap();
+        assert_eq!(json["retention_route"], "listed");
+    }
+
+    #[test]
+    fn unavailable_list_marks_models_unknown_not_an_error() {
+        let mut models = free_models();
+        annotate_retention(&mut models, None);
+        assert!(models
+            .iter()
+            .all(|model| model.retention_route == "unknown"));
+        assert!(models.iter().all(|model| model.status == "free"));
+    }
+
+    #[test]
+    fn safety_retention_flag_is_carried_from_the_list() {
+        let mut models = free_models();
+        let rows = json!({"data": [
+            {"model_id": "t/a:free", "status": 0, "safety_retention": true,
+             "pricing": {"prompt": "0", "completion": "0"}},
+            {"model_id": "t/c:free", "status": 0, "safety_retention": false,
+             "pricing": {"prompt": "0", "completion": "0"}},
+        ]});
+        annotate_retention(&mut models, Some(&rows));
+        assert_eq!(by_id(&models, "t/a:free").safety_retention, Some(true));
+        assert_eq!(by_id(&models, "t/c:free").safety_retention, Some(false));
+        assert_eq!(by_id(&models, "t/b:free").safety_retention, None);
     }
 }
