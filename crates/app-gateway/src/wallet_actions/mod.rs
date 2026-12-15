@@ -12,5 +12,5 @@ pub mod token;
 
 pub use intent::{Caps, Extracted, Intent, RejectReason, extract_intent, validate_intent};
 pub use limits::{check_and_record_airdrop, RejectReasonLimit};
-pub use prepare::{run_intent, refresh, refresh_handler, Proposal, WalletAction};
+pub use prepare::{run_intent, refresh, refresh_handler, wallet_action_for_reply, Proposal, WalletAction};
 pub use token::{mint_token, open_token, TokenError};

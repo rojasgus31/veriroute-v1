@@ -1,15 +1,24 @@
 use app_config::{get_brand_config_from_map, BrandConfig, SolanaCluster};
 use app_db::Database;
-use app_gateway::{AppState, wallet_actions::{
-    run_intent, refresh, Intent, Proposal, TokenError, WalletAction,
-}};
+use app_gateway::{
+    build_router, dispatch_request, AppState,
+    wallet_actions::{
+        run_intent, refresh, wallet_action_for_reply, Intent, Proposal, TokenError, WalletAction,
+    },
+};
 use app_solana::{
     AuthoritySigner, DEVNET_USDC_MINT, LocalKeypairSigner, MockSolanaVerifier,
     SimulationOutcome, SolanaSettlementConfig, TokenBalance,
 };
 use app_solana::rpc::{parse_get_balance, AccountSnapshot};
 use app_gateway::GatewayError;
-use axum::Router;
+use axum::{
+    body::Body,
+    extract::{Json, State},
+    http::{header, Request},
+    Router,
+};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,12 +31,32 @@ fn app_state() -> (Arc<AppState>, Arc<MockSolanaVerifier>) {
     let brand = get_brand_config_from_map(&HashMap::new());
     let solana_cfg = SolanaSettlementConfig::default_for_brand(&brand);
     let verifier = Arc::new(MockSolanaVerifier::new());
+    let mut upstream = Router::new();
+    upstream = upstream.route(
+        "/models/user",
+        axum::routing::get(|_req: axum::extract::Request| async {
+            axum::Json(json!({
+                "data": [{
+                    "id": "sunroute-demo-free",
+                    "name": "SunRoute Devnet Sandbox",
+                    "architecture": {
+                        "input_modalities": ["text"],
+                        "output_modalities": ["text"]
+                    },
+                    "pricing": {
+                        "prompt": "0",
+                        "completion": "0"
+                    }
+                }]
+            }))
+        }),
+    );
     let state = Arc::new(AppState::with_mock_upstream_and_solana(
         brand.clone(),
         solana_cfg,
         verifier.clone() as Arc<dyn app_solana::SolanaRpcVerifier>,
         Database::open_in_memory().unwrap(),
-        Router::new(),
+        upstream,
     ));
     (state, verifier)
 }
@@ -386,4 +415,167 @@ async fn read_results_never_include_chain_text() {
         }
         _ => panic!("expected Read, got {:?}", action),
     }
+}
+
+/// Wallet action extraction from model replies (pure function tests).
+
+#[tokio::test]
+async fn plain_reply_has_no_wallet_action() {
+    let (state, _) = app_state();
+    let action = wallet_action_for_reply(
+        &state,
+        "The capital of France is Paris.",
+        "What is the capital of France?",
+        WALLET,
+        None,
+        NOW,
+    )
+    .await;
+    assert!(action.is_none());
+}
+
+#[tokio::test]
+async fn valid_balance_intent_returns_read() {
+    let (state, verifier) = app_state();
+    verifier.set_balance(WALLET, 7_000_000);
+    let action = wallet_action_for_reply(
+        &state,
+        r#"{"action":"get_balance"}"#,
+        "What is my balance?",
+        WALLET,
+        None,
+        NOW,
+    )
+    .await;
+    match action {
+        Some(WalletAction::Read { title, rows }) => {
+            assert_eq!(title, "Devnet balance");
+            assert_eq!(rows[0].1, "7.000000 SOL");
+        }
+        other => panic!("expected Read, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn recipient_not_in_prompt_is_rejected_not_proposed() {
+    let (state, _) = app_state();
+    let action = wallet_action_for_reply(
+        &state,
+        r#"{"action":"transfer_sol","to":"9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin","amount":"0.01"}"#,
+        "Send some money to my friend",
+        WALLET,
+        None,
+        NOW,
+    )
+    .await;
+    assert!(action.is_none());
+}
+
+#[tokio::test]
+async fn two_intents_is_rejected() {
+    let (state, _) = app_state();
+    let action = wallet_action_for_reply(
+        &state,
+        r#"{"action":"get_balance"} and {"action":"get_token_balances"}"#,
+        "Do both",
+        WALLET,
+        None,
+        NOW,
+    )
+    .await;
+    assert!(action.is_none());
+}
+
+#[tokio::test]
+async fn prose_around_one_intent_proposes() {
+    let (state, verifier) = app_state();
+    verifier.set_balance(WALLET, 7_000_000);
+    let action = wallet_action_for_reply(
+        &state,
+        "Sure! Here is your balance: {\"action\":\"get_balance\"} Hope that helps!",
+        "What is my balance?",
+        WALLET,
+        None,
+        NOW,
+    )
+    .await;
+    match action {
+        Some(WalletAction::Read { .. }) => {}
+        other => panic!("expected Read, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn model_text_never_reaches_transaction() {
+    let (state, verifier) = app_state();
+    verifier.set_balance(WALLET, 10_000_000_000);
+    verifier.set_account_exists(RECIPIENT, true);
+    verifier.set_simulation(Ok(SimulationOutcome {
+        ok: true,
+        error: None,
+        logs: vec![],
+        post_accounts: vec![
+            Some(AccountSnapshot {
+                lamports: 9_990_000_000,
+                token_raw_amount: None,
+            }),
+            Some(AccountSnapshot {
+                lamports: 10_000_000,
+                token_raw_amount: None,
+            }),
+        ],
+    }));
+    // Model prose says a different amount, but the validated intent is what matters.
+    let action = wallet_action_for_reply(
+        &state,
+        "I'll send 999999.99 SOL: {\"action\":\"transfer_sol\",\"to\":\"9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin\",\"amount\":\"0.01\"}",
+        "Send 0.01 SOL to 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
+        WALLET,
+        None,
+        NOW,
+    )
+    .await;
+    match action {
+        Some(WalletAction::Proposal(p)) => {
+            assert_eq!(p.amount_display, "0.01 SOL");
+            assert_eq!(p.summary, "Send 0.01 SOL to 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin");
+        }
+        other => panic!("expected Proposal, got {:?}", other),
+    }
+}
+
+/// HTTP-level tests for the wallet_tools request field.
+
+async fn post_studio(
+    router: &Router,
+    path: &str,
+    body: Value,
+) -> (axum::http::StatusCode, Value) {
+    let response = dispatch_request(
+        router,
+        Request::post(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer sk-or-test123456789012345678901234567890123456789012345678901234567890123")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let data: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    eprintln!("DEBUG post_studio {} {}: {:?}", path, status, data);
+    (status, data)
+}
+
+#[tokio::test]
+async fn wallet_tools_without_wallet_is_400() {
+    let (state, _) = app_state();
+    let router = build_router(state.clone());
+    let body = json!({
+        "model": "sunroute-demo-free",
+        "prompt": "hi",
+        "wallet_tools": true,
+    });
+    let (status, _) = post_studio(&router, "/v1/studio/openrouter/chat", body).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
 }

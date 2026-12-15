@@ -516,6 +516,35 @@ pub async fn refresh_handler(
     Ok(axum::Json(action))
 }
 
+/// Extract a wallet action from a model reply, validate it against the user's prompt and wallet,
+/// and run it. Returns `None` when the reply contains no actionable intent or the intent fails
+/// validation — in that case the reply is treated as ordinary chat text.
+pub async fn wallet_action_for_reply(
+    state: &crate::AppState,
+    reply_text: &str,
+    prompt: &str,
+    wallet: &str,
+    ip: Option<&str>,
+    now: i64,
+) -> Option<WalletAction> {
+    let extracted = crate::wallet_actions::intent::extract_intent(reply_text);
+    match extracted {
+        crate::wallet_actions::intent::Extracted::Plain => None,
+        crate::wallet_actions::intent::Extracted::Rejected(_) => None,
+        crate::wallet_actions::intent::Extracted::Intent(raw) => {
+            match crate::wallet_actions::intent::validate_intent(
+                &raw,
+                prompt,
+                wallet,
+                &Caps::from_env(),
+            ) {
+                Ok(intent) => Some(run_intent(state, intent, wallet, ip, now).await),
+                Err(_) => None,
+            }
+        }
+    }
+}
+
 /// Format lamports as a SOL decimal string (9 decimals), stripping trailing zeros.
 fn lamports_to_string(lamports: u64, decimals: u32) -> String {
     let scale = 10u64.pow(decimals);

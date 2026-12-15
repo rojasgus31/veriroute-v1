@@ -146,10 +146,18 @@ fn catalog(payload: &Value) -> Option<Vec<CatalogModel>> {
     Some(models)
 }
 
-fn chat_payload(model: &str, prompt: &str, zdr_requested: bool) -> Value {
+/// System message injected when wallet tools are enabled. Fixed copy; only punctuation may change.
+const WALLET_TOOLS_SYSTEM: &str = "You can answer normally. If the user asks for a Solana devnet wallet action, reply with exactly one JSON object and nothing else, using one of these actions: get_balance, get_token_balances, get_recent_transactions (optional \"limit\" 1-5), transfer_sol and transfer_spl (fields \"to\" and \"amount\" as a decimal string), create_token_account, request_airdrop (field \"amount\" as a decimal string). Only use addresses the user wrote in their message. Never invent addresses or amounts. Example: {\"action\":\"transfer_sol\",\"to\":\"<address from the user>\",\"amount\":\"0.01\"}. For anything else, answer normally.";
+
+fn chat_payload(model: &str, prompt: &str, zdr_requested: bool, wallet_tools: bool) -> Value {
+    let mut messages: Vec<Value> = vec![];
+    if wallet_tools {
+        messages.push(json!({"role": "system", "content": WALLET_TOOLS_SYSTEM}));
+    }
+    messages.push(json!({"role": "user", "content": prompt}));
     let mut body = json!({
         "model": model,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages,
         "max_tokens": 2048,
         "stream": false,
         "provider": {
@@ -472,6 +480,9 @@ pub(crate) struct Prompt {
     /// The connected wallet, recorded in the receipt as a claim. Optional.
     #[serde(default)]
     wallet: Option<String>,
+    /// When true, the model may propose a devnet wallet action. Requires a valid wallet.
+    #[serde(default)]
+    wallet_tools: bool,
 }
 
 /// What OpenRouter reported about a reply. Anything it omitted stays `None`.
@@ -519,6 +530,18 @@ pub(crate) async fn chat(
     }
     // A bad wallet is rejected before any model call is spent on it.
     let wallet = crate::receipts::validate_wallet(input.wallet.as_deref())?;
+    if input.wallet_tools {
+        if state.brand().solana_cluster.as_str() != "devnet" {
+            return Err(GatewayError::InvalidRequest(
+                "Wallet tools are only available on devnet.".into(),
+            ));
+        }
+        let _wallet = wallet.as_deref().ok_or_else(|| {
+            GatewayError::InvalidRequest(
+                "Wallet tools require a connected wallet. Connect a wallet in Account.".into(),
+            )
+        })?;
+    }
     let _permit = state
         .marketplace_slots
         .try_acquire()
@@ -537,7 +560,7 @@ pub(crate) async fn chat(
         ));
     }
     let started = Instant::now();
-    let payload = chat_payload(&input.model, prompt, input.zdr_requested);
+    let payload = chat_payload(&input.model, prompt, input.zdr_requested, input.wallet_tools);
     let response = retry_once_on_rate_limit(Duration::from_secs(3), || {
         openrouter_json(&key, OpenRouterRequest::Chat(&payload))
     })
@@ -571,6 +594,22 @@ pub(crate) async fn chat(
         match issued {
             Ok(issued) => result["signed_receipt"] = json!(issued),
             Err(error) => eprintln!("could not issue a receipt: {error}"),
+        }
+        if input.wallet_tools {
+            if let Some(action) = crate::wallet_actions::wallet_action_for_reply(
+                &state,
+                &facts.text,
+                prompt,
+                wallet.as_deref().unwrap_or(""),
+                None,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as i64,
+            ).await
+            {
+                result["wallet_action"] = serde_json::to_value(&action).unwrap();
+            }
         }
     }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
@@ -645,7 +684,7 @@ mod tests {
 
     #[test]
     fn inference_uses_one_model_with_zero_price_caps_and_no_paid_plugins() {
-        let request = chat_payload("maker/model:free", "Hello", false);
+        let request = chat_payload("maker/model:free", "Hello", false, false);
         assert_eq!(request["model"], "maker/model:free");
         assert!(request.get("models").is_none());
         assert_eq!(request["provider"]["max_price"]["request"], "0");
@@ -659,11 +698,11 @@ mod tests {
 
     #[test]
     fn retention_routing_is_opt_in_and_receipt_preserves_missing_evidence() {
-        assert!(chat_payload("maker/model:free", "Hello", false)["provider"]
+        assert!(chat_payload("maker/model:free", "Hello", false, false)["provider"]
             .get("zdr")
             .is_none());
         assert_eq!(
-            chat_payload("maker/model:free", "Hello", true)["provider"]["zdr"],
+            chat_payload("maker/model:free", "Hello", true, false)["provider"]["zdr"],
             true
         );
         let response = json!({"model":"actual/model:free","id":"gen-1","choices":[{"message":{"content":"hello"}}]});
@@ -694,7 +733,7 @@ mod tests {
         let status = |id: &str| models.iter().find(|m| m.id == id).unwrap().status;
         assert_eq!(status("t/up:free"), "free");
         assert_eq!(status("t/down:free"), "retention_degraded");
-        let payload = chat_payload("t/up:free", "hi", true);
+        let payload = chat_payload("t/up:free", "hi", true, false);
         let message = upstream_status_error(
             StatusCode::TOO_MANY_REQUESTS,
             OpenRouterRequest::Chat(&payload),
@@ -734,7 +773,7 @@ mod tests {
         let detail = upstream_detail(body).unwrap();
         assert!(detail.contains("temporarily rate-limited upstream"));
         assert!(!detail.contains('\n'));
-        let payload = chat_payload("google/gemma:free", "hi", false);
+        let payload = chat_payload("google/gemma:free", "hi", false, false);
         let chat = upstream_status_error(
             StatusCode::TOO_MANY_REQUESTS,
             OpenRouterRequest::Chat(&payload),
@@ -793,7 +832,7 @@ mod tests {
         );
         let error = upstream_status_error(
             StatusCode::NOT_FOUND,
-            OpenRouterRequest::Chat(&chat_payload("test/no-route:free", "hi", true)),
+            OpenRouterRequest::Chat(&chat_payload("test/no-route:free", "hi", true, false)),
             None,
         );
         assert!(error
