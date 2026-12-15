@@ -11,8 +11,9 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { Spinner, TAP } from "./parts";
-import { AccountView, ProvidersView } from "./views";
+import { ActionButton, TAP } from "./parts";
+import { AccountView } from "./views";
+import { ProvidersView } from "./providers/ProvidersView";
 import { ChatView } from "./chat/ChatView";
 import { Marketplace } from "./Marketplace";
 import { OpenRouterConnection } from "./OpenRouterConnection";
@@ -103,12 +104,12 @@ function KeyDialog({
         </div>
         )}
         <DialogFooter className={options.length === 0 && !target ? "hidden" : undefined}>
-          <Button variant="outline" className={TAP} disabled={!!busy} onClick={() => void save(true)}>
-            {busy === "clear" && <Spinner />}Clear key
-          </Button>
-          <Button className={TAP} disabled={!!busy} onClick={() => void save(false)}>
-            {busy === "save" && <Spinner />}Save key
-          </Button>
+          <ActionButton variant="outline" disabled={!!busy && busy !== "clear"} pending={busy === "clear"} pendingLabel="Clearing" onClick={() => void save(true)}>
+            Clear key
+          </ActionButton>
+          <ActionButton disabled={!!busy && busy !== "save"} pending={busy === "save"} pendingLabel="Saving" onClick={() => void save(false)}>
+            Save key
+          </ActionButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -964,25 +964,32 @@ async fn set_provider_keys_handler(
     state.require_operator(&headers)?;
 
     if req.provider_id.is_some() || req.endpoint_url.is_some() || req.api_key.is_some() {
-        let (Some(id), Some(url)) = (req.provider_id, req.endpoint_url) else {
-            return Err(GatewayError::InvalidRequest(
-                "Provider and destination are required.".into(),
-            ));
+        let Some(id) = req.provider_id else {
+            return Err(GatewayError::InvalidRequest("Provider is required.".into()));
         };
-        let (exists, managed) = {
+        // The endpoint is looked up from the registry; a request may repeat it, but a different one is refused.
+        let stored: Option<String> = {
             let db = state.db.lock().await;
-            let exists: bool = db.connection().query_row(
-                "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1 AND endpoint_url = ?2)",
-                params![id, url],
-                |row| row.get(0),
-            )?;
-            (exists, marketplace::is_managed(&db, &id)?)
+            db.connection()
+                .query_row(
+                    "SELECT endpoint_url FROM providers WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()?
         };
-        if !exists || id == "seed_sunroute_sandbox" || !url.starts_with("https://") {
-            return Err(GatewayError::InvalidRequest(
-                "Select a registered HTTPS provider.".into(),
-            ));
+        let url = match (stored, req.endpoint_url) {
+            (Some(stored), Some(sent)) if sent.trim_end_matches('/') == stored.trim_end_matches('/') => stored,
+            (Some(stored), None) => stored,
+            _ => return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into())),
+        };
+        if id == "seed_sunroute_sandbox" || !url.starts_with("https://") {
+            return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into()));
         }
+        let managed = {
+            let db = state.db.lock().await;
+            marketplace::is_managed(&db, &id)?
+        };
         if managed
             && req
                 .api_key

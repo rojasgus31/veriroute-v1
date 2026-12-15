@@ -13,25 +13,63 @@ export function Spinner({ className }: { className?: string }) {
   return <Loader2Icon aria-hidden className={cn("size-4 animate-spin", className)} />;
 }
 
-/** Runs an async handler and shows a spinner and disabled state until it settles. */
-export function PendingButton({
-  onAction, children, disabled, className, ...rest
-}: Omit<React.ComponentProps<typeof Button>, "onClick"> & { onAction: () => Promise<unknown> | void }) {
-  const [pending, setPending] = useState(false);
+/**
+ * A button whose label swaps to a spinner and a pending word while busy. Both labels share one
+ * grid cell, so the button keeps its width and nothing shifts when the state changes.
+ */
+export function ActionButton({
+  pending, pendingLabel, children, className, disabled, ...rest
+}: React.ComponentProps<typeof Button> & { pending?: boolean; pendingLabel?: string }) {
   return (
     <Button
       {...rest}
       className={cn(TAP, className)}
       disabled={disabled || pending}
-      aria-busy={pending}
+      aria-busy={pending || undefined}
+    >
+      <span className="grid place-items-center">
+        <span
+          className={cn(
+            "col-start-1 row-start-1 inline-flex items-center gap-2 transition-[opacity,transform] duration-200 ease-out",
+            pending ? "-translate-y-1 opacity-0" : "translate-y-0 opacity-100"
+          )}
+        >
+          {children}
+        </span>
+        <span
+          aria-hidden={!pending}
+          className={cn(
+            "col-start-1 row-start-1 inline-flex items-center gap-2 transition-[opacity,transform] duration-200 ease-out",
+            pending ? "translate-y-0 opacity-100" : "translate-y-1 opacity-0"
+          )}
+        >
+          <Spinner />
+          {pendingLabel ?? "Working"}
+        </span>
+      </span>
+    </Button>
+  );
+}
+
+/** Runs an async handler and shows the animated pending state until it settles. */
+export function PendingButton({
+  onAction, pendingLabel, children, disabled, className, ...rest
+}: Omit<React.ComponentProps<typeof Button>, "onClick"> & { onAction: () => Promise<unknown> | void; pendingLabel?: string }) {
+  const [pending, setPending] = useState(false);
+  return (
+    <ActionButton
+      {...rest}
+      pending={pending}
+      pendingLabel={pendingLabel}
+      disabled={disabled}
+      className={className}
       onClick={async () => {
         setPending(true);
         try { await onAction(); } finally { setPending(false); }
       }}
     >
-      {pending && <Spinner />}
       {children}
-    </Button>
+    </ActionButton>
   );
 }
 
