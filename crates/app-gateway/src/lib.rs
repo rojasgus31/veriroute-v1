@@ -5,6 +5,7 @@ pub mod landing_ui;
 pub mod ledger;
 mod marketplace;
 mod openrouter;
+mod provider_connect;
 mod receipts;
 pub mod secrets;
 pub mod proxy;

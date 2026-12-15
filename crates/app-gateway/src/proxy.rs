@@ -95,6 +95,15 @@ pub trait UpstreamTransport: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>> {
         self.send_chat_completion(provider_id, endpoint_url, body, is_stream, None)
     }
+
+    /// GET a small JSON document (a provider's model list or key check). The body is buffered
+    /// and capped at 2 MiB; redirects are not followed; a non-success reply carries no body.
+    fn get_json<'a>(
+        &'a self,
+        provider_id: &'a str,
+        url: &'a str,
+        bearer_secret: Option<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>>;
 }
 
 pub struct ReqwestUpstream {
@@ -182,7 +191,55 @@ async fn marketplace_http_client(endpoint_url: &str) -> Result<reqwest::Client, 
         .map_err(|err| err.to_string())
 }
 
+pub(crate) const GET_JSON_LIMIT: usize = 2 * 1024 * 1024;
+
 impl UpstreamTransport for ReqwestUpstream {
+    fn get_json<'a>(
+        &'a self,
+        _provider_id: &'a str,
+        url: &'a str,
+        bearer_secret: Option<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>> {
+        Box::pin(async move {
+            // Never follow a redirect: it could carry the key to another host.
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| "could not build the HTTP client".to_string())?;
+            let mut request = client.get(url).header(header::ACCEPT, "application/json");
+            if let Some(secret) = bearer_secret {
+                request = request.bearer_auth(secret);
+            }
+            // reqwest errors can quote the URL; they never contain the key, but stay generic.
+            let response = request
+                .send()
+                .await
+                .map_err(|_| "the provider could not be reached".to_string())?;
+            let status = response.status();
+            if !status.is_success() {
+                return Ok(UpstreamHttpResponse {
+                    status,
+                    payload: UpstreamPayload::Bytes(Bytes::new()),
+                });
+            }
+            let mut chunks = response.bytes_stream();
+            let mut collected = BytesMut::new();
+            while let Some(chunk) = chunks.next().await {
+                let chunk =
+                    chunk.map_err(|_| "the provider response was interrupted".to_string())?;
+                if collected.len() + chunk.len() > GET_JSON_LIMIT {
+                    return Err("the provider response was too large".to_string());
+                }
+                collected.extend_from_slice(&chunk);
+            }
+            Ok(UpstreamHttpResponse {
+                status,
+                payload: UpstreamPayload::Bytes(collected.freeze()),
+            })
+        })
+    }
+
     fn send_marketplace_completion<'a>(
         &'a self,
         provider_id: &'a str,
@@ -299,6 +356,44 @@ impl InProcessRouterUpstream {
 }
 
 impl UpstreamTransport for InProcessRouterUpstream {
+    fn get_json<'a>(
+        &'a self,
+        _provider_id: &'a str,
+        url: &'a str,
+        bearer_secret: Option<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<UpstreamHttpResponse, String>> + Send + 'a>> {
+        Box::pin(async move {
+            let after_scheme = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+            let (authority, path) = match after_scheme.find('/') {
+                Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
+                None => (after_scheme, "/"),
+            };
+            let mut builder = Request::builder()
+                .method("GET")
+                .uri(path)
+                .header(header::HOST, authority);
+            if let Some(secret) = bearer_secret {
+                builder = builder.header(header::AUTHORIZATION, format!("Bearer {secret}"));
+            }
+            let req = builder.body(Body::empty()).map_err(|e| e.to_string())?;
+            let resp = dispatch_request(&self.router, req).await;
+            let status = resp.status();
+            let bytes = to_bytes(resp.into_body(), GET_JSON_LIMIT)
+                .await
+                .map_err(|_| "the provider response was too large".to_string())?;
+            if !status.is_success() {
+                return Ok(UpstreamHttpResponse {
+                    status,
+                    payload: UpstreamPayload::Bytes(Bytes::new()),
+                });
+            }
+            Ok(UpstreamHttpResponse {
+                status,
+                payload: UpstreamPayload::Bytes(bytes),
+            })
+        })
+    }
+
     fn send_chat_completion<'a>(
         &'a self,
         _provider_id: &'a str,
@@ -883,6 +978,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/providers/leaderboard", get(leaderboard_handler))
         .route("/v1/providers/register", post(register_provider_handler))
+        .route(
+            "/v1/providers/discover",
+            post(crate::provider_connect::discover)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
+            "/v1/providers/connect",
+            post(crate::provider_connect::connect)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
         .route(
             "/v1/royalties/leaderboard",
             get(royalties_leaderboard_handler),
