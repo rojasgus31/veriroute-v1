@@ -1,10 +1,16 @@
 //! Signed receipts for model replies. The gateway signs what it observed; it stores nothing.
 
+use std::{sync::Arc, time::Duration};
+
 use app_solana::{
-    commit, decode_pubkey_32, new_salt, sign_receipt, AuthorityKind, PrivacyLevel, ReceiptFacts,
-    ReceiptPayload, ReceiptPrivacy, ReceiptSource, SignedReceipt, RECEIPT_SCHEMA,
+    anchor_memo_text, build_memo_wire_tx, commit, decode_pubkey_32, new_salt, receipt_checks,
+    receipt_digest_hex, sign_receipt, validate_tx_signature_shape, AuthorityKind, PrivacyLevel,
+    ReceiptFacts, ReceiptPayload, ReceiptPrivacy, ReceiptSource, SignedReceipt, SolanaError,
+    RECEIPT_SCHEMA,
 };
-use serde::Serialize;
+use axum::{extract::State, Json};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{openrouter::CatalogModel, proxy::now_unix_ts, AppState, GatewayError};
@@ -80,6 +86,152 @@ pub(crate) fn issue_receipt(
         prompt_salt_hex: hex::encode(prompt_salt),
         reply_salt_hex: hex::encode(reply_salt),
     })
+}
+
+/// Receipt request bodies are small; anything larger is not a receipt.
+pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
+const RPC_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Deserialize)]
+pub(crate) struct AnchorRequest {
+    receipt: SignedReceipt,
+    wallet: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct VerifyRequest {
+    receipt: SignedReceipt,
+}
+
+fn bad_request(message: &str) -> GatewayError {
+    GatewayError::InvalidRequest(message.to_string())
+}
+
+/// An unsigned Memo transaction that writes the receipt digest on devnet. The wallet signs it.
+pub(crate) async fn anchor(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<AnchorRequest>,
+) -> Result<Json<Value>, GatewayError> {
+    if state.brand().solana_cluster.as_str() != "devnet" {
+        return Err(bad_request("Anchoring is available on devnet only"));
+    }
+    let receipt = request.receipt;
+    let checks = receipt_checks(&receipt);
+    if !(checks.schema_ok && checks.digest_ok && checks.signature_ok)
+        || receipt.authority_pubkey != state.authority_signer().pubkey_base58()
+    {
+        return Err(bad_request(
+            "This receipt does not verify as issued by this gateway",
+        ));
+    }
+    let wallet = validate_wallet(Some(&request.wallet))?
+        .ok_or_else(|| bad_request("Enter a valid Solana wallet address"))?;
+    if receipt
+        .payload
+        .wallet
+        .as_deref()
+        .is_some_and(|named| named != wallet)
+    {
+        return Err(bad_request("This receipt names a different wallet"));
+    }
+    let _permit = state
+        .marketplace_slots
+        .try_acquire()
+        .map_err(|_| GatewayError::RateLimited("Too many requests; try again shortly"))?;
+    let blockhash = tokio::time::timeout(
+        RPC_TIMEOUT,
+        state.solana_verifier().fetch_latest_blockhash(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(|| GatewayError::UpstreamFailure("Could not reach Solana devnet".into()))?;
+    let prepared = build_memo_wire_tx(
+        &wallet,
+        &anchor_memo_text(&receipt.payload_sha256_hex),
+        &blockhash,
+    )?;
+    Ok(Json(json!({
+        "transaction_base64": prepared.transaction_base64,
+        "message_base58": prepared.message_base58,
+        "memo": prepared.memo,
+        "caip2_chain": "solana:devnet",
+        "cluster": "devnet",
+    })))
+}
+
+/// What the chain says about a receipt's anchor, or why that couldn't be checked.
+async fn anchor_state(state: &AppState, receipt: &SignedReceipt) -> Result<Value, GatewayError> {
+    let unbound = receipt.payload.wallet.is_none();
+    let report = |name: &str, signer: Option<String>, slot: Option<u64>| json!({"state": name, "signer": signer, "slot": slot, "unbound": unbound});
+    let Some(signature) = receipt.anchor_signature.as_deref() else {
+        return Ok(report("not_anchored", None, None));
+    };
+    validate_tx_signature_shape(signature).map_err(|_| bad_request("Invalid anchor signature"))?;
+    let _permit = state
+        .marketplace_slots
+        .try_acquire()
+        .map_err(|_| GatewayError::RateLimited("Too many requests; try again shortly"))?;
+    let fetched = tokio::time::timeout(
+        RPC_TIMEOUT,
+        state.solana_verifier().fetch_memo_anchor(signature),
+    )
+    .await;
+    let anchor = match fetched {
+        Err(_) | Ok(Err(SolanaError::RpcError(_))) => {
+            return Ok(report("rpc_unavailable", None, None))
+        }
+        Ok(Err(SolanaError::TransactionNotFound(_))) => return Ok(report("not_found", None, None)),
+        Ok(Err(_)) => return Ok(report("memo_mismatch", None, None)),
+        Ok(Ok(anchor)) => anchor,
+    };
+    let actual_digest = receipt_digest_hex(&receipt.payload)?;
+    let name = if !anchor.succeeded {
+        "failed_transaction"
+    } else if anchor.memo != anchor_memo_text(&actual_digest) {
+        "memo_mismatch"
+    } else if receipt
+        .payload
+        .wallet
+        .as_deref()
+        .is_some_and(|named| named != anchor.signer)
+    {
+        "signer_mismatch"
+    } else {
+        "verified"
+    };
+    Ok(report(name, Some(anchor.signer), Some(anchor.slot)))
+}
+
+/// Stateless verification. Each check is reported on its own, never as one "verified" flag.
+pub(crate) async fn verify(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<VerifyRequest>,
+) -> Result<Json<Value>, GatewayError> {
+    let receipt = request.receipt;
+    if receipt.payload.schema != RECEIPT_SCHEMA {
+        return Err(bad_request("Unsupported receipt schema"));
+    }
+    let checks = receipt_checks(&receipt);
+    let authority = match receipt.payload.authority {
+        AuthorityKind::Configured => "configured",
+        AuthorityKind::Dev => "dev",
+    };
+    let anchor = anchor_state(&state, &receipt).await?;
+    Ok(Json(json!({
+        "checks": {
+            "digest": checks.digest_ok,
+            "signature": checks.signature_ok,
+            "authority": authority,
+            // A receipt carries its own signer key, so a valid signature alone only proves the
+            // receipt is intact. This says whether the signer is this gateway's key.
+            "issuer": {
+                "pubkey": receipt.authority_pubkey,
+                "is_this_gateway": receipt.authority_pubkey == state.authority_signer().pubkey_base58(),
+            },
+            "anchor": anchor,
+        }
+    })))
 }
 
 /// The privacy level for a marketplace reply: `canary_checked` when this provider and model have

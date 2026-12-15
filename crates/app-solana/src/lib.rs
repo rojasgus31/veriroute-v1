@@ -15,7 +15,8 @@ pub use attestation::{
 };
 pub use channel::{verify_and_claim_channel_voucher, ChannelAccountState, SignedChannelVoucher};
 pub use receipt::{
-    commit, new_salt, receipt_digest_hex, sign_receipt, verify_receipt, AuthorityKind,
+    commit, new_salt, receipt_checks, receipt_digest_hex, sign_receipt, verify_receipt,
+    AuthorityKind, ReceiptChecks,
     PrivacyLevel, ReceiptFacts, ReceiptPayload, ReceiptPrivacy, ReceiptSource, SignedReceipt,
     RECEIPT_SCHEMA,
 };

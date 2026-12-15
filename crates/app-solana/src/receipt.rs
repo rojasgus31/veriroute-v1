@@ -122,6 +122,32 @@ pub fn sign_receipt(
     })
 }
 
+/// Each integrity check on its own, so a verifier can say exactly what failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReceiptChecks {
+    pub schema_ok: bool,
+    /// The claimed digest equals the digest of the payload as presented.
+    pub digest_ok: bool,
+    /// The signature is valid, for the claimed key, over the digest of the payload as presented.
+    pub signature_ok: bool,
+}
+
+pub fn receipt_checks(receipt: &SignedReceipt) -> ReceiptChecks {
+    let actual = receipt_digest_hex(&receipt.payload).ok();
+    ReceiptChecks {
+        schema_ok: receipt.payload.schema == RECEIPT_SCHEMA,
+        digest_ok: actual.as_deref() == Some(receipt.payload_sha256_hex.as_str()),
+        signature_ok: actual.is_some_and(|digest| {
+            verify_ed25519_signature(
+                &receipt.authority_pubkey,
+                &signing_message(&digest),
+                &receipt.signature_base58,
+            )
+            .is_ok()
+        }),
+    }
+}
+
 pub fn verify_receipt(receipt: &SignedReceipt) -> Result<(), SolanaError> {
     if receipt.payload.schema != RECEIPT_SCHEMA {
         return Err(SolanaError::InvalidInstruction(format!(
@@ -244,6 +270,27 @@ mod tests {
         assert!(!a.contains("secret"));
         assert_eq!(a.len(), 64);
         assert_ne!(new_salt(), new_salt());
+    }
+
+    #[test]
+    fn checks_report_schema_digest_and_signature_separately() {
+        let signed = sign_receipt(&signer(), payload()).unwrap();
+        let ok = receipt_checks(&signed);
+        assert!(ok.schema_ok && ok.digest_ok && ok.signature_ok);
+
+        // Editing the payload breaks the digest and the signature over what is actually claimed.
+        let mut edited = signed.clone();
+        edited.payload.latency_ms += 1;
+        let checks = receipt_checks(&edited);
+        assert!(checks.schema_ok && !checks.digest_ok && !checks.signature_ok);
+
+        // A signature from another key over the same digest is not a valid signature.
+        let mut resigned = signed.clone();
+        resigned.signature_base58 = sign_receipt(&LocalKeypairSigner::from_seed([5u8; 32]), payload())
+            .unwrap()
+            .signature_base58;
+        let checks = receipt_checks(&resigned);
+        assert!(checks.digest_ok && !checks.signature_ok);
     }
 
     #[test]

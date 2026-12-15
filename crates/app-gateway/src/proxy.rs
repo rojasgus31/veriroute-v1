@@ -637,6 +637,10 @@ impl AppState {
         &self.solana_cfg
     }
 
+    pub(crate) fn solana_verifier(&self) -> &dyn SolanaRpcVerifier {
+        self.solana_verifier.as_ref()
+    }
+
     pub fn authority_signer(&self) -> &dyn AuthoritySigner {
         self.authority_signer.as_ref()
     }
@@ -789,6 +793,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(get_topup_action_handler)
                 .post(post_topup_action_handler)
                 .options(action_options_handler),
+        )
+        .route(
+            "/v1/receipts/anchor",
+            post(crate::receipts::anchor).layer(axum::extract::DefaultBodyLimit::max(
+                crate::receipts::MAX_BODY_BYTES,
+            )),
+        )
+        .route(
+            "/v1/receipts/verify",
+            post(crate::receipts::verify).layer(axum::extract::DefaultBodyLimit::max(
+                crate::receipts::MAX_BODY_BYTES,
+            )),
         )
         .route("/v1/models", get(list_models_handler))
         .route(
