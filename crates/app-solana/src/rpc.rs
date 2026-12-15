@@ -125,6 +125,45 @@ pub struct VerifiedTransferEvent {
     pub amount_micros: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoAnchor {
+    pub memo: String,
+    pub signer: String,
+    pub slot: u64,
+    pub succeeded: bool,
+}
+
+/// Reads the Memo text, fee-paying signer and slot from a `jsonParsed` transaction. A failed
+/// transaction is returned with `succeeded: false` so callers can report it; a transaction
+/// without a Memo instruction is an error.
+pub fn parse_json_parsed_memo_tx(tx_json: &Value) -> Result<MemoAnchor, SolanaError> {
+    let memo = collect_all_instructions(tx_json)
+        .into_iter()
+        .find(|ix| {
+            ix.get("programId").and_then(Value::as_str) == Some(crate::tx_builder::MEMO_PROGRAM_ID)
+        })
+        .and_then(|ix| ix.get("parsed").and_then(Value::as_str))
+        .ok_or_else(|| {
+            SolanaError::InvalidInstruction("transaction has no Memo instruction".to_string())
+        })?;
+    let signer = tx_json
+        .pointer("/transaction/message/accountKeys/0/pubkey")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            SolanaError::InvalidInstruction("transaction has no fee payer".to_string())
+        })?;
+    let succeeded = tx_json
+        .get("meta")
+        .and_then(|meta| meta.get("err"))
+        .is_none_or(Value::is_null);
+    Ok(MemoAnchor {
+        memo: memo.to_string(),
+        signer: signer.to_string(),
+        slot: tx_json.get("slot").and_then(Value::as_u64).unwrap_or(0),
+        succeeded,
+    })
+}
+
 fn collect_all_instructions(tx_json: &Value) -> Vec<&Value> {
     let mut out = Vec::new();
     if let Some(outer) = tx_json
@@ -321,6 +360,13 @@ pub trait SolanaRpcVerifier: Send + Sync {
         Box::pin(async move { Ok(SYSTEM_PROGRAM_ID.to_string()) })
     }
 
+    fn fetch_memo_anchor<'a>(
+        &'a self,
+        tx_signature: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<MemoAnchor, SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Err(SolanaError::TransactionNotFound(tx_signature.to_string())) })
+    }
+
     fn preflight_usdc_topup<'a>(
         &'a self,
         _payer_wallet: &'a str,
@@ -437,6 +483,16 @@ impl SolanaRpcVerifier for JsonRpcSolanaVerifier {
         })
     }
 
+    fn fetch_memo_anchor<'a>(
+        &'a self,
+        tx_signature: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<MemoAnchor, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let tx_json = self.fetch_parsed_tx(tx_signature).await?;
+            parse_json_parsed_memo_tx(&tx_json)
+        })
+    }
+
     fn fetch_latest_blockhash<'a>(
         &'a self,
     ) -> Pin<Box<dyn Future<Output = Result<String, SolanaError>> + Send + 'a>> {
@@ -510,6 +566,7 @@ impl SolanaRpcVerifier for JsonRpcSolanaVerifier {
 pub struct MockSolanaVerifier {
     burns: RwLock<HashMap<String, VerifiedBurnEvent>>,
     transfers: RwLock<HashMap<String, VerifiedTransferEvent>>,
+    memo_anchors: RwLock<HashMap<String, MemoAnchor>>,
 }
 
 impl MockSolanaVerifier {
@@ -524,6 +581,13 @@ impl MockSolanaVerifier {
             .insert(tx_signature.trim().to_string(), event);
     }
 
+    pub fn register_memo_anchor(&self, tx_signature: &str, anchor: MemoAnchor) {
+        self.memo_anchors
+            .write()
+            .expect("mock memo anchors lock")
+            .insert(tx_signature.trim().to_string(), anchor);
+    }
+
     pub fn register_usdc_transfer(&self, tx_signature: &str, event: VerifiedTransferEvent) {
         self.transfers
             .write()
@@ -533,6 +597,20 @@ impl MockSolanaVerifier {
 }
 
 impl SolanaRpcVerifier for MockSolanaVerifier {
+    fn fetch_memo_anchor<'a>(
+        &'a self,
+        tx_signature: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<MemoAnchor, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.memo_anchors
+                .read()
+                .expect("mock memo anchors lock")
+                .get(tx_signature.trim())
+                .cloned()
+                .ok_or_else(|| SolanaError::TransactionNotFound(tx_signature.to_string()))
+        })
+    }
+
     fn verify_credit_burn<'a>(
         &'a self,
         tx_signature: &'a str,
@@ -579,5 +657,62 @@ impl SolanaRpcVerifier for MockSolanaVerifier {
             }
             Ok(ev)
         })
+    }
+}
+
+#[cfg(test)]
+mod memo_anchor_tests {
+    use super::*;
+
+    fn tx(memo: Option<&str>, err: Value) -> Value {
+        let mut instructions = vec![json!({
+            "programId": SYSTEM_PROGRAM_ID, "program": "system", "parsed": {"type": "transfer"}
+        })];
+        if let Some(text) = memo {
+            instructions.push(json!({
+                "program": "spl-memo", "programId": crate::tx_builder::MEMO_PROGRAM_ID, "parsed": text
+            }));
+        }
+        json!({
+            "slot": 4242,
+            "meta": {"err": err},
+            "transaction": {"message": {
+                "accountKeys": [
+                    {"pubkey": "PayerWallet1111", "signer": true, "writable": true},
+                    {"pubkey": "Other", "signer": false, "writable": false}
+                ],
+                "instructions": instructions
+            }}
+        })
+    }
+
+    #[test]
+    fn parse_memo_tx_reads_memo_signer_slot_and_failure() {
+        let ok = parse_json_parsed_memo_tx(&tx(Some("sunroute:r1:abc"), Value::Null)).unwrap();
+        assert_eq!(ok.memo, "sunroute:r1:abc");
+        assert_eq!(ok.signer, "PayerWallet1111");
+        assert_eq!(ok.slot, 4242);
+        assert!(ok.succeeded);
+
+        let failed =
+            parse_json_parsed_memo_tx(&tx(Some("m"), json!({"InstructionError": [0, "x"]})))
+                .unwrap();
+        assert!(!failed.succeeded);
+
+        assert!(parse_json_parsed_memo_tx(&tx(None, Value::Null)).is_err());
+    }
+
+    #[tokio::test]
+    async fn mock_verifier_returns_only_registered_anchors() {
+        let verifier = MockSolanaVerifier::new();
+        let anchor = MemoAnchor {
+            memo: "m".into(),
+            signer: "s".into(),
+            slot: 1,
+            succeeded: true,
+        };
+        verifier.register_memo_anchor("sig1", anchor.clone());
+        assert_eq!(verifier.fetch_memo_anchor("sig1").await.unwrap(), anchor);
+        assert!(verifier.fetch_memo_anchor("other").await.is_err());
     }
 }

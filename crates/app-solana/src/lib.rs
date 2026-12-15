@@ -20,11 +20,11 @@ pub use receipt::{
     RECEIPT_SCHEMA,
 };
 pub use rpc::{
-    parse_json_parsed_burn_tx, parse_json_parsed_usdc_transfer_tx, JsonRpcSolanaVerifier,
-    MockSolanaVerifier, SolanaRpcVerifier, SolanaSettlementConfig, VerifiedBurnEvent,
-    VerifiedTransferEvent, DEFAULT_DEVNET_CREDIT_MINT, DEFAULT_DEVNET_TREASURY_USDC_ATA,
-    DEFAULT_DEVNET_TREASURY_WALLET, DEVNET_USDC_MINT, MAINNET_USDC_MINT, SPL_TOKEN_2022_PROGRAM_ID,
-    SPL_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID,
+    parse_json_parsed_burn_tx, parse_json_parsed_memo_tx, parse_json_parsed_usdc_transfer_tx,
+    JsonRpcSolanaVerifier, MemoAnchor, MockSolanaVerifier, SolanaRpcVerifier,
+    SolanaSettlementConfig, VerifiedBurnEvent, VerifiedTransferEvent, DEFAULT_DEVNET_CREDIT_MINT,
+    DEFAULT_DEVNET_TREASURY_USDC_ATA, DEFAULT_DEVNET_TREASURY_WALLET, DEVNET_USDC_MINT,
+    MAINNET_USDC_MINT, SPL_TOKEN_2022_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID,
 };
 pub use settlement::{
     activate_credit_burn, apply_verified_burn, apply_verified_x402_transfer, build_x402_challenge,
@@ -33,8 +33,9 @@ pub use settlement::{
 };
 pub use signer::{verify_ed25519_signature, AuthoritySigner, LocalKeypairSigner};
 pub use tx_builder::{
-    build_usdc_topup_wire_tx, decode_pubkey_32, derive_associated_token_address,
-    find_program_address, PreparedUsdcTopupTx, ASSOCIATED_TOKEN_PROGRAM_ID,
+    anchor_memo_text, build_memo_wire_tx, build_usdc_topup_wire_tx, decode_pubkey_32,
+    derive_associated_token_address, find_program_address, PreparedMemoTx, PreparedUsdcTopupTx,
+    ASSOCIATED_TOKEN_PROGRAM_ID, MEMO_PROGRAM_ID,
 };
 
 #[derive(Debug, Error)]

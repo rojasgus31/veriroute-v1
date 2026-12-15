@@ -9,6 +9,23 @@ use crate::{
 };
 
 pub const ASSOCIATED_TOKEN_PROGRAM_ID: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+/// SPL Memo program (v2).
+pub const MEMO_PROGRAM_ID: &str = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+const MAX_MEMO_BYTES: usize = 200;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreparedMemoTx {
+    pub transaction_base64: String,
+    pub message_base58: String,
+    pub payer_wallet: String,
+    pub memo: String,
+    pub recent_blockhash: String,
+}
+
+/// The text a receipt anchor writes on chain: a prefix and the receipt digest, nothing else.
+pub fn anchor_memo_text(digest_hex: &str) -> String {
+    format!("sunroute:r1:{digest_hex}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedUsdcTopupTx {
@@ -199,6 +216,40 @@ fn compile_legacy_transaction(
     (wire_tx, message)
 }
 
+/// Unsigned transaction with one Memo instruction. The payer is the fee payer and also signs
+/// the memo instruction, so the anchor proves which wallet wrote it.
+pub fn build_memo_wire_tx(
+    payer_wallet: &str,
+    memo: &str,
+    recent_blockhash: &str,
+) -> Result<PreparedMemoTx, SolanaError> {
+    if memo.is_empty() || memo.len() > MAX_MEMO_BYTES {
+        return Err(SolanaError::InvalidInstruction(format!(
+            "memo must be 1 to {MAX_MEMO_BYTES} bytes"
+        )));
+    }
+    let payer_pk = decode_pubkey_32(payer_wallet, "payer wallet")?;
+    let blockhash_bytes = decode_pubkey_32(recent_blockhash, "recent blockhash")?;
+    let memo_program_pk = decode_pubkey_32(MEMO_PROGRAM_ID, "Memo program")?;
+    let instructions = vec![InstructionSpec {
+        program_id: memo_program_pk,
+        accounts: vec![AccountMetaSpec {
+            pubkey: payer_pk,
+            is_signer: true,
+            is_writable: false,
+        }],
+        data: memo.as_bytes().to_vec(),
+    }];
+    let (wire_tx, message) = compile_legacy_transaction(payer_pk, blockhash_bytes, &instructions);
+    Ok(PreparedMemoTx {
+        transaction_base64: BASE64_STD.encode(&wire_tx),
+        message_base58: bs58::encode(&message).into_string(),
+        payer_wallet: payer_wallet.trim().to_string(),
+        memo: memo.to_string(),
+        recent_blockhash: recent_blockhash.trim().to_string(),
+    })
+}
+
 pub fn build_usdc_topup_wire_tx(
     payer_wallet: &str,
     usdc_mint: &str,
@@ -318,4 +369,57 @@ pub fn build_usdc_topup_wire_tx(
         amount_micros,
         recent_blockhash: recent_blockhash.trim().to_string(),
     })
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+
+    const PAYER: &str = "6cGXszer5keoaWm8Co5G9f4KGBThuGz4NsKTqYij1emg";
+    const BLOCKHASH: &str = "11111111111111111111111111111111";
+
+    #[test]
+    fn memo_text_is_prefixed_with_sunroute_r1() {
+        assert_eq!(anchor_memo_text("ab12"), "sunroute:r1:ab12");
+    }
+
+    #[test]
+    fn memo_tx_has_one_signature_the_memo_program_and_the_exact_memo_bytes() {
+        let memo = anchor_memo_text(&"cd".repeat(32));
+        let prepared = build_memo_wire_tx(PAYER, &memo, BLOCKHASH).unwrap();
+        let wire = BASE64_STD.decode(&prepared.transaction_base64).unwrap();
+        // One signature slot: compact length 1 then 64 zero bytes.
+        assert_eq!(wire[0], 1);
+        assert!(wire[1..65].iter().all(|b| *b == 0));
+        let message = &wire[65..];
+        assert_eq!(
+            &message[..3],
+            &[1, 0, 1],
+            "one signer, none readonly-signed, memo program readonly"
+        );
+        assert_eq!(message[3], 2, "payer and memo program only");
+        let payer = decode_pubkey_32(PAYER, "payer").unwrap();
+        let program = decode_pubkey_32(MEMO_PROGRAM_ID, "memo").unwrap();
+        assert_eq!(
+            &message[4..36],
+            &payer,
+            "payer is the fee payer and first account"
+        );
+        assert_eq!(&message[36..68], &program);
+        let tail = &message[100..];
+        assert_eq!(tail[0], 1, "one instruction");
+        assert_eq!(tail[1], 1, "program index points at the memo program");
+        assert_eq!(&tail[2..4], &[1, 0], "one account: the payer as signer");
+        assert_eq!(tail[4] as usize, memo.len());
+        assert_eq!(&tail[5..], memo.as_bytes());
+        assert_eq!(prepared.memo, memo);
+        assert_eq!(prepared.payer_wallet, PAYER);
+    }
+
+    #[test]
+    fn memo_over_200_bytes_is_rejected() {
+        assert!(build_memo_wire_tx(PAYER, &"x".repeat(201), BLOCKHASH).is_err());
+        assert!(build_memo_wire_tx(PAYER, &"x".repeat(200), BLOCKHASH).is_ok());
+        assert!(build_memo_wire_tx(PAYER, "", BLOCKHASH).is_err());
+    }
 }
