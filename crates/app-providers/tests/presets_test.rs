@@ -224,11 +224,39 @@ fn retire_stale_seed_models_removes_retired_and_is_idempotent() {
             [],
         )
         .unwrap();
-    assert_eq!(retire_stale_seed_models(&db).unwrap(), 4);
+    assert_eq!(retire_stale_seed_models(&db).unwrap(), 3);
     assert_eq!(retire_stale_seed_models(&db).unwrap(), 0);
     let after = ids(&db);
     assert!(after.iter().any(|i| i == "my-own"));
     assert!(after.iter().any(|i| i == "qwen-qwq-32b")); // listed, skipped
     assert!(!after.iter().any(|i| i == "deepseek/deepseek-r1:free"));
-    assert!(!after.iter().any(|i| i == "gemini-2.5-flash"));
+    assert!(after.iter().any(|i| i == "gemini-2.5-flash")); // still answers upstream, never retired
+}
+
+#[test]
+fn user_added_gemini_2_5_flash_survives_seed_and_retire() {
+    use app_providers::retire_stale_seed_models;
+    let db = seeded_db();
+    add_models_to_provider(
+        &db,
+        "seed_gemini_free",
+        &[ModelListingInput {
+            model_slug: "gemini-2.5-flash".into(),
+            upstream_model_id: "gemini-2.5-flash".into(),
+            price_micros_per_million: 0,
+            supports_zero_retention: false,
+        }],
+    )
+    .unwrap();
+    retire_stale_seed_models(&db).unwrap();
+    assert_eq!(
+        db.connection()
+            .query_row(
+                "SELECT COUNT(*) FROM provider_models WHERE id = 'seed_gemini_free:gemini-2.5-flash'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
 }

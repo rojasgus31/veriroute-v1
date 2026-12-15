@@ -300,7 +300,6 @@ pub const RETIRED_SEED_UPSTREAM_IDS: &[&str] = &[
     "meta-llama/llama-3.3-70b-instruct:free",
     "qwen/qwen-2.5-coder-32b-instruct:free",
     "qwen-qwq-32b",
-    "gemini-2.5-flash",
 ];
 
 /// Deletes retired model rows of seeded providers, skipping rows a marketplace
