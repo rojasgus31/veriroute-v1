@@ -2000,6 +2000,10 @@ async fn chat_completion(
             .unwrap_or(false);
 
     if matches!(mode, ChatRoute::FreeMarketplace) {
+        let wallet = body_obj
+            .get("wallet")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let messages = body_obj
             .remove("messages")
             .filter(|value| {
@@ -2034,6 +2038,7 @@ async fn chat_completion(
             require_zero_retention,
             payload,
             is_stream,
+            wallet,
         )
         .await;
     }

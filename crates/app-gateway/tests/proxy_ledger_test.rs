@@ -1012,3 +1012,173 @@ async fn prepares_and_settles_devnet_usdc_topup_and_grants_testnet_sandbox_credi
         serde_json::from_slice(&to_bytes(faucet_res.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(faucet_json["new_balance_micros"], 3_500_000);
 }
+
+mod marketplace_receipts {
+    use super::*;
+    use app_solana::{verify_receipt, PrivacyLevel, ReceiptSource, SignedReceipt};
+
+    const WALLET: &str = "6cGXszer5keoaWm8Co5G9f4KGBThuGz4NsKTqYij1emg";
+
+    fn now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    async fn fixture() -> (Router, Arc<AppState>, String) {
+        let db = Database::open_in_memory().unwrap();
+        db.connection()
+            .execute_batch(
+                "INSERT INTO providers (id, name, endpoint_url, created_at)
+                 VALUES ('independent', 'Independent', 'https://provider.test/v1', 0);
+                 INSERT INTO provider_models (id, provider_id, model_slug, upstream_model_id, price_micros_per_million)
+                 VALUES ('independent:free', 'independent', 'free', 'upstream-free', 0);
+                 INSERT INTO marketplace_listings (model_id, price_basis, enabled)
+                 VALUES ('independent:free', 'provider_declared_free', 1);",
+            )
+            .unwrap();
+        let upstream = Router::new().route(
+            "/v1/chat/completions",
+            post(|Json(body): Json<serde_json::Value>| async move {
+                if body["stream"] == true {
+                    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n";
+                    return ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response();
+                }
+                Json(serde_json::json!({
+                    "id": "gen-m1", "model": "upstream-free",
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 4},
+                    "choices": [{"message": {"content": "ok"}}]
+                }))
+                .into_response()
+            }),
+        );
+        let state = Arc::new(AppState::with_mock_upstream(
+            get_brand_config_from_map(&HashMap::new()),
+            db,
+            upstream,
+        ));
+        let router = build_router(state.clone());
+        let issued = dispatch_request(
+            &router,
+            Request::post("/v1/marketplace/sessions")
+                .extension(axum::extract::ConnectInfo(
+                    "192.0.2.40:1234".parse::<std::net::SocketAddr>().unwrap(),
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        let session: serde_json::Value =
+            serde_json::from_slice(&to_bytes(issued.into_body(), 4096).await.unwrap()).unwrap();
+        let bearer = session["api_key"].as_str().unwrap().to_string();
+        (router, state, bearer)
+    }
+
+    async fn ask(router: &Router, bearer: &str, stream: bool) -> (StatusCode, Vec<u8>) {
+        let response = dispatch_request(
+            router,
+            Request::post("/v1/marketplace/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "model": "independent:free", "stream": stream, "wallet": WALLET,
+                        "messages": [{"role": "user", "content": "PROMPT-TEXT"}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        let status = response.status();
+        (status, to_bytes(response.into_body(), 1 << 20).await.unwrap().to_vec())
+    }
+
+    async fn add_canary(state: &AppState, id: &str, age_secs: i64, triggered: bool) {
+        let db = state.db_mutex().lock().await;
+        db.connection()
+            .execute(
+                "INSERT INTO canary_runs (id, provider_id, model_slug, canary_token, fingerprint_passed,
+                    canary_triggered, attestation_signature, latency_ms, created_at)
+                 VALUES (?1, 'independent', 'free', ?2, 1, ?3, 'sig', 50, ?4)",
+                rusqlite::params![id, format!("tok_{id}"), triggered, now() - age_secs],
+            )
+            .unwrap();
+    }
+
+    fn receipt_of(body: &[u8]) -> SignedReceipt {
+        let value: serde_json::Value = serde_json::from_slice(body).unwrap();
+        serde_json::from_value(value["signed_receipt"]["receipt"].clone()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn marketplace_reply_includes_a_verifiable_receipt() {
+        let (router, _state, bearer) = fixture().await;
+        let (status, body) = ask(&router, &bearer, false).await;
+        assert_eq!(status, StatusCode::OK);
+        let receipt = receipt_of(&body);
+        verify_receipt(&receipt).unwrap();
+        let payload = &receipt.payload;
+        assert_eq!(payload.source, ReceiptSource::MarketplaceDeclared);
+        assert_eq!(payload.requested_model, "independent:free");
+        assert_eq!(payload.generation_id.as_deref(), Some("gen-m1"));
+        assert_eq!(payload.prompt_tokens, Some(3));
+        assert_eq!(payload.wallet.as_deref(), Some(WALLET));
+        assert!(!String::from_utf8_lossy(&body).contains("PROMPT-TEXT"));
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["choices"][0]["message"]["content"], "ok", "the reply is unchanged");
+    }
+
+    #[tokio::test]
+    async fn recent_clean_canary_gives_canary_checked() {
+        let (router, state, bearer) = fixture().await;
+        add_canary(&state, "clean", 3600, false).await;
+        let (_, body) = ask(&router, &bearer, false).await;
+        let privacy = receipt_of(&body).payload.privacy;
+        assert_eq!(privacy.level, PrivacyLevel::CanaryChecked);
+        assert!(privacy.facts.canary_checked_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn stale_or_triggered_canary_gives_unverified() {
+        let (router, state, bearer) = fixture().await;
+        let (_, none) = ask(&router, &bearer, false).await;
+        assert_eq!(receipt_of(&none).payload.privacy.level, PrivacyLevel::Unverified);
+        add_canary(&state, "stale", 25 * 3600, false).await;
+        let (_, stale) = ask(&router, &bearer, false).await;
+        assert_eq!(receipt_of(&stale).payload.privacy.level, PrivacyLevel::Unverified);
+        add_canary(&state, "triggered", 3600, true).await;
+        let (_, triggered) = ask(&router, &bearer, false).await;
+        assert_eq!(receipt_of(&triggered).payload.privacy.level, PrivacyLevel::Unverified);
+    }
+
+    #[tokio::test]
+    async fn streaming_marketplace_reply_has_no_receipt() {
+        let (router, _state, bearer) = fixture().await;
+        let (status, body) = ask(&router, &bearer, true).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!String::from_utf8_lossy(&body).contains("signed_receipt"));
+    }
+
+    #[tokio::test]
+    async fn invalid_wallet_is_rejected_before_the_model_is_called() {
+        let (router, _state, bearer) = fixture().await;
+        let response = dispatch_request(
+            &router,
+            Request::post("/v1/marketplace/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "model": "independent:free", "wallet": "garbage",
+                        "messages": [{"role": "user", "content": "hi"}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}

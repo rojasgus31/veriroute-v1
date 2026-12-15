@@ -42,7 +42,21 @@ pub(crate) async fn complete(
     require_zero_retention: bool,
     mut payload: Value,
     streaming: bool,
+    wallet: Option<String>,
 ) -> Result<Response, GatewayError> {
+    // A bad wallet is rejected before a request is counted or a provider is called.
+    let wallet = crate::receipts::validate_wallet(wallet.as_deref())?;
+    // Only committed to (salted hash) in the receipt; never stored.
+    let prompt_text = payload["messages"]
+        .as_array()
+        .map(|messages| {
+            messages
+                .iter()
+                .filter_map(|message| message["content"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
     let (route, record, permit) = {
         let db = state.db_mutex().lock().await;
         let now = now_unix_ts();
@@ -79,6 +93,7 @@ pub(crate) async fn complete(
         (route, record, permit)
     };
     payload["model"] = json!(route.upstream_model_id);
+    let started = std::time::Instant::now();
     let deadline = tokio::time::Instant::now() + MARKETPLACE_UPSTREAM_TIMEOUT;
     let upstream = tokio::time::timeout_at(
         deadline,
@@ -114,6 +129,16 @@ pub(crate) async fn complete(
     let (body, content_type) = match upstream.payload {
         UpstreamPayload::Bytes(bytes) if !streaming && valid_text_completion(&bytes) => {
             record.finish("completed").await;
+            let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let bytes = with_signed_receipt(
+                &state,
+                &route,
+                bytes,
+                latency_ms,
+                wallet.as_deref(),
+                prompt_text,
+            )
+            .await;
             (Body::from(bytes), "application/json")
         }
         UpstreamPayload::Stream(chunks) if streaming => {
@@ -151,6 +176,63 @@ pub(crate) async fn complete(
         response.headers_mut().insert("x-provider-id", value);
     }
     Ok(response)
+}
+
+/// Adds a signed receipt to a validated non-streaming reply. A signing failure must not lose
+/// the reply, so on any error the original bytes are returned unchanged.
+async fn with_signed_receipt(
+    state: &AppState,
+    route: &RouteCandidate,
+    bytes: Bytes,
+    latency_ms: u64,
+    wallet: Option<&str>,
+    prompt: String,
+) -> Bytes {
+    let Ok(mut reply) = serde_json::from_slice::<Value>(&bytes) else {
+        return bytes;
+    };
+    let Some(facts) = crate::openrouter::reply_facts(&reply) else {
+        return bytes;
+    };
+    let privacy = {
+        let db = state.db_mutex().lock().await;
+        match crate::receipts::marketplace_privacy(
+            &db,
+            &route.provider_id,
+            &route.model_slug,
+            now_unix_ts(),
+        ) {
+            Ok(privacy) => privacy,
+            Err(_) => return bytes,
+        }
+    };
+    let issued = crate::receipts::issue_receipt(
+        state,
+        crate::receipts::ReceiptInput {
+            source: app_solana::ReceiptSource::MarketplaceDeclared,
+            requested_model: &format!("{}:{}", route.provider_id, route.model_slug),
+            reported_model: facts.reported_model,
+            reported_provider: facts.reported_provider,
+            generation_id: facts.generation_id,
+            prompt_tokens: facts.prompt_tokens,
+            completion_tokens: facts.completion_tokens,
+            latency_ms,
+            privacy,
+            wallet,
+            prompt: &prompt,
+            reply: &facts.text,
+        },
+    );
+    match issued {
+        Ok(issued) => {
+            reply["signed_receipt"] = json!(issued);
+            serde_json::to_vec(&reply).map(Bytes::from).unwrap_or(bytes)
+        }
+        Err(error) => {
+            eprintln!("could not issue a receipt: {error}");
+            bytes
+        }
+    }
 }
 
 fn valid_text_completion(bytes: &[u8]) -> bool {

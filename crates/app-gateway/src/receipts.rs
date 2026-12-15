@@ -82,6 +82,40 @@ pub(crate) fn issue_receipt(
     })
 }
 
+/// The privacy level for a marketplace reply: `canary_checked` when this provider and model have
+/// a passed, untriggered SunRoute check from the last 24 hours, otherwise `unverified`. A canary
+/// is a tripwire for one kind of leak, so this is evidence and not a retention guarantee.
+pub(crate) fn marketplace_privacy(
+    db: &app_db::Database,
+    provider_id: &str,
+    model_slug: &str,
+    now: i64,
+) -> Result<ReceiptPrivacy, GatewayError> {
+    const FRESH_SECS: i64 = 24 * 60 * 60;
+    let checked_at: Option<i64> = db.connection().query_row(
+        "SELECT MAX(created_at) FROM canary_runs
+         WHERE provider_id = ?1 AND model_slug = ?2
+           AND fingerprint_passed = 1 AND canary_triggered = 0 AND created_at > ?3
+           AND NOT EXISTS (SELECT 1 FROM canary_runs t
+                           WHERE t.provider_id = ?1 AND t.canary_triggered = 1)",
+        rusqlite::params![provider_id, model_slug, now - FRESH_SECS],
+        |row| row.get(0),
+    )?;
+    Ok(ReceiptPrivacy {
+        level: if checked_at.is_some() {
+            PrivacyLevel::CanaryChecked
+        } else {
+            PrivacyLevel::Unverified
+        },
+        facts: ReceiptFacts {
+            zdr_requested: false,
+            zero_retention_route_listed: None,
+            safety_retention: None,
+            canary_checked_at: checked_at,
+        },
+    })
+}
+
 /// The privacy level for an OpenRouter reply, from what the server asked for and what
 /// OpenRouter's zero-retention list said about this exact model at request time.
 pub(crate) fn openrouter_privacy(

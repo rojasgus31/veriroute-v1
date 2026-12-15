@@ -475,16 +475,16 @@ pub(crate) struct Prompt {
 }
 
 /// What OpenRouter reported about a reply. Anything it omitted stays `None`.
-struct ReplyFacts {
-    text: String,
-    reported_model: Option<String>,
-    reported_provider: Option<String>,
-    generation_id: Option<String>,
-    prompt_tokens: Option<u64>,
-    completion_tokens: Option<u64>,
+pub(crate) struct ReplyFacts {
+    pub(crate) text: String,
+    pub(crate) reported_model: Option<String>,
+    pub(crate) reported_provider: Option<String>,
+    pub(crate) generation_id: Option<String>,
+    pub(crate) prompt_tokens: Option<u64>,
+    pub(crate) completion_tokens: Option<u64>,
 }
 
-fn reply_facts(response: &Value) -> Option<ReplyFacts> {
+pub(crate) fn reply_facts(response: &Value) -> Option<ReplyFacts> {
     let text = response
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
