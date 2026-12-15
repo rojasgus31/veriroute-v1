@@ -133,6 +133,39 @@ pub struct MemoAnchor {
     pub succeeded: bool,
 }
 
+/// Balance of one SPL token account, converted to 6-decimal base units.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenBalance {
+    pub mint: String,
+    pub raw_amount: u64,
+    pub decimals: u8,
+}
+
+/// One signature from `getSignaturesForAddress`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignatureInfo {
+    pub signature: String,
+    pub slot: u64,
+    pub block_time: Option<u64>,
+    pub failed: bool,
+}
+
+/// Outcome of `simulateTransaction`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimulationOutcome {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub logs: Vec<String>,
+    pub post_accounts: Vec<Option<AccountSnapshot>>,
+}
+
+/// Snapshot of one account after simulation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSnapshot {
+    pub lamports: u64,
+    pub token_raw_amount: Option<u64>,
+}
+
 /// Reads the Memo text, fee-paying signer and slot from a `jsonParsed` transaction. A failed
 /// transaction is returned with `succeeded: false` so callers can report it; a transaction
 /// without a Memo instruction is an error.
@@ -214,6 +247,163 @@ fn extract_micros_from_info(info: &Value) -> Option<i64> {
     let raw_str = info.get("amount")?.as_str()?;
     let raw: u128 = raw_str.parse().ok()?;
     Some(scale_raw_token_amount_to_micros(raw, 6))
+}
+
+pub fn parse_get_balance(response: &Value) -> Result<u64, SolanaError> {
+    response
+        .get("result")
+        .and_then(|v| v.get("value"))
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| SolanaError::InvalidInstruction("getBalance response missing value".into()))
+}
+
+pub fn parse_get_token_balances(response: &Value) -> Result<Vec<TokenBalance>, SolanaError> {
+    let accounts = response
+        .get("result")
+        .and_then(|v| v.get("value"))
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            SolanaError::InvalidInstruction(
+                "getTokenAccountsByOwner response missing value array".into(),
+            )
+        })?;
+    let mut out = Vec::new();
+    for acct in accounts.iter().take(20) {
+        let info = acct
+            .get("account")
+            .and_then(|a| a.get("data"))
+            .and_then(|d| d.get(0))
+            .and_then(|d| d.get("parsed"))
+            .and_then(|p| p.get("info"))
+            .ok_or_else(|| {
+                SolanaError::InvalidInstruction("token account missing parsed info".into())
+            })?;
+        let mint = info
+            .get("mint")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| SolanaError::InvalidInstruction("token account missing mint".into()))?;
+        let token_amount = info.get("tokenAmount").ok_or_else(|| {
+            SolanaError::InvalidInstruction("token account missing tokenAmount".into())
+        })?;
+        let amount_str = token_amount
+            .get("amount")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| SolanaError::InvalidInstruction("tokenAmount missing amount".into()))?;
+        let raw: u128 = amount_str.parse().map_err(|_| {
+            SolanaError::InvalidInstruction("tokenAmount amount is not a number".into())
+        })?;
+        let decimals = token_amount
+            .get("decimals")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(6) as u8;
+        out.push(TokenBalance {
+            mint: mint.to_string(),
+            raw_amount: scale_raw_token_amount_to_micros(raw, decimals as u32) as u64,
+            decimals,
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_get_recent_signatures(
+    response: &Value,
+    limit: u8,
+) -> Result<Vec<SignatureInfo>, SolanaError> {
+    let arr = response
+        .get("result")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            SolanaError::InvalidInstruction("getSignaturesForAddress response missing array".into())
+        })?;
+    let limit = limit.min(5) as usize;
+    let mut out = Vec::new();
+    for entry in arr.iter().take(limit) {
+        out.push(SignatureInfo {
+            signature: entry
+                .get("signature")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    SolanaError::InvalidInstruction("signature entry missing signature".into())
+                })?
+                .to_string(),
+            slot: entry.get("slot").and_then(|v| v.as_u64()).unwrap_or(0),
+            block_time: entry
+                .get("blockTime")
+                .and_then(|v| v.as_i64())
+                .map(|v| v as u64),
+            failed: entry.get("err").map(|v| !v.is_null()).unwrap_or(false),
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_simulate_transaction(response: &Value) -> Result<SimulationOutcome, SolanaError> {
+    let value = response
+        .get("result")
+        .and_then(|v| v.get("value"))
+        .ok_or_else(|| {
+            SolanaError::InvalidInstruction("simulateTransaction response missing value".into())
+        })?;
+    let err = value.get("err");
+    let ok = err.is_none() || err.unwrap().is_null();
+    let error = err
+        .and_then(|e| {
+            if e.is_null() {
+                None
+            } else {
+                Some(e.to_string())
+            }
+        })
+        .map(|s| s.chars().take(200).collect::<String>());
+    let logs = value
+        .get("logs")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&vec![])
+        .iter()
+        .take(20)
+        .filter_map(|v| v.as_str())
+        .map(|s| s.chars().take(200).collect::<String>())
+        .collect();
+    let post_accounts = value
+        .get("accounts")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&vec![])
+        .iter()
+        .map(|acct| {
+            let lamports = acct.get("lamports").and_then(|v| v.as_u64()).unwrap_or(0);
+            let token_raw_amount = acct
+                .get("data")
+                .and_then(|d| d.get(0))
+                .and_then(|d| d.get("parsed"))
+                .and_then(|p| p.get("info"))
+                .and_then(|i| i.get("tokenAmount"))
+                .and_then(|t| t.get("amount"))
+                .and_then(|a| a.as_str())
+                .and_then(|s| s.parse::<u128>().ok())
+                .and_then(|raw| {
+                    let decimals = acct
+                        .get("data")
+                        .and_then(|d| d.get(0))
+                        .and_then(|d| d.get("parsed"))
+                        .and_then(|p| p.get("info"))
+                        .and_then(|i| i.get("tokenAmount"))
+                        .and_then(|d| d.get("decimals"))
+                        .and_then(|d| d.as_u64())
+                        .unwrap_or(6) as u32;
+                    Some(scale_raw_token_amount_to_micros(raw, decimals) as u64)
+                });
+            Some(AccountSnapshot {
+                lamports,
+                token_raw_amount,
+            })
+        })
+        .collect();
+    Ok(SimulationOutcome {
+        ok,
+        error,
+        logs,
+        post_accounts,
+    })
 }
 
 fn ensure_tx_succeeded(tx_json: &Value) -> Result<(), SolanaError> {
@@ -374,6 +564,51 @@ pub trait SolanaRpcVerifier: Send + Sync {
         _required_micros: u64,
     ) -> Pin<Box<dyn Future<Output = Result<(), SolanaError>> + Send + 'a>> {
         Box::pin(async move { Ok(()) })
+    }
+
+    fn get_balance_lamports<'a>(
+        &'a self,
+        _address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Err(SolanaError::RpcError("not supported".into())) })
+    }
+
+    fn get_token_balances<'a>(
+        &'a self,
+        _owner: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<TokenBalance>, SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Err(SolanaError::RpcError("not supported".into())) })
+    }
+
+    fn get_recent_signatures<'a>(
+        &'a self,
+        _address: &'a str,
+        _limit: u8,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<SignatureInfo>, SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Err(SolanaError::RpcError("not supported".into())) })
+    }
+
+    fn account_exists<'a>(
+        &'a self,
+        _address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Err(SolanaError::RpcError("not supported".into())) })
+    }
+
+    fn simulate_transaction<'a>(
+        &'a self,
+        _transaction_base64: &'a str,
+        _watch: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = Result<SimulationOutcome, SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Err(SolanaError::RpcError("not supported".into())) })
+    }
+
+    fn request_airdrop<'a>(
+        &'a self,
+        _address: &'a str,
+        _lamports: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<String, SolanaError>> + Send + 'a>> {
+        Box::pin(async move { Err(SolanaError::RpcError("not supported".into())) })
     }
 }
 
@@ -560,6 +795,97 @@ impl SolanaRpcVerifier for JsonRpcSolanaVerifier {
             Ok(())
         })
     }
+
+    fn get_balance_lamports<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let res = self
+                .rpc_call("getBalance", json!([address, {"commitment": "confirmed"}]))
+                .await?;
+            res.get("value")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| SolanaError::InvalidInstruction("getBalance missing value".into()))
+        })
+    }
+
+    fn get_token_balances<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<TokenBalance>, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let params = json!([
+                owner,
+                {"programId": SPL_TOKEN_PROGRAM_ID, "encoding": "jsonParsed"},
+                {"commitment": "confirmed"}
+            ]);
+            let res = self.rpc_call("getTokenAccountsByOwner", params).await?;
+            parse_get_token_balances(&res)
+        })
+    }
+
+    fn get_recent_signatures<'a>(
+        &'a self,
+        address: &'a str,
+        limit: u8,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<SignatureInfo>, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let params = json!([address, {"limit": limit.min(5)}]);
+            let res = self.rpc_call("getSignaturesForAddress", params).await?;
+            parse_get_recent_signatures(&res, limit.min(5))
+        })
+    }
+
+    fn account_exists<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let res = self
+                .rpc_call(
+                    "getAccountInfo",
+                    json!([address, {"encoding": "jsonParsed", "commitment": "confirmed"}]),
+                )
+                .await?;
+            Ok(res.get("value").map(|v| !v.is_null()).unwrap_or(false))
+        })
+    }
+
+    fn simulate_transaction<'a>(
+        &'a self,
+        transaction_base64: &'a str,
+        watch: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = Result<SimulationOutcome, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let params = json!([
+                transaction_base64,
+                {
+                    "encoding": "base64",
+                    "sigVerify": false,
+                    "replaceRecentBlockhash": true,
+                    "accounts": {"encoding": "jsonParsed", "addresses": watch}
+                }
+            ]);
+            let res = self.rpc_call("simulateTransaction", params).await?;
+            parse_simulate_transaction(&res)
+        })
+    }
+
+    fn request_airdrop<'a>(
+        &'a self,
+        address: &'a str,
+        lamports: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<String, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let res = self
+                .rpc_call("requestAirdrop", json!([address, lamports]))
+                .await?;
+            res.as_str().map(ToOwned::to_owned).ok_or_else(|| {
+                SolanaError::InvalidInstruction("requestAirdrop missing signature".into())
+            })
+        })
+    }
 }
 
 #[derive(Default)]
@@ -567,6 +893,12 @@ pub struct MockSolanaVerifier {
     burns: RwLock<HashMap<String, VerifiedBurnEvent>>,
     transfers: RwLock<HashMap<String, VerifiedTransferEvent>>,
     memo_anchors: RwLock<HashMap<String, MemoAnchor>>,
+    balances: RwLock<HashMap<String, u64>>,
+    token_balances: RwLock<HashMap<String, Vec<TokenBalance>>>,
+    recent_signatures: RwLock<HashMap<String, Vec<SignatureInfo>>>,
+    account_exists: RwLock<HashMap<String, bool>>,
+    simulation: RwLock<Option<Result<SimulationOutcome, String>>>,
+    airdrop: RwLock<Option<Result<String, String>>>,
 }
 
 impl MockSolanaVerifier {
@@ -593,6 +925,48 @@ impl MockSolanaVerifier {
             .write()
             .expect("mock transfers lock")
             .insert(tx_signature.trim().to_string(), event);
+    }
+
+    pub fn set_balance(&self, address: &str, lamports: u64) {
+        self.balances
+            .write()
+            .expect("mock balances lock")
+            .insert(address.trim().to_string(), lamports);
+    }
+
+    pub fn set_token_balances(&self, owner: &str, bals: Vec<TokenBalance>) {
+        self.token_balances
+            .write()
+            .expect("mock token balances lock")
+            .insert(owner.trim().to_string(), bals);
+    }
+
+    pub fn set_recent_signatures(&self, address: &str, sigs: Vec<SignatureInfo>) {
+        self.recent_signatures
+            .write()
+            .expect("mock recent signatures lock")
+            .insert(address.trim().to_string(), sigs);
+    }
+
+    pub fn set_account_exists(&self, address: &str, exists: bool) {
+        self.account_exists
+            .write()
+            .expect("mock account exists lock")
+            .insert(address.trim().to_string(), exists);
+    }
+
+    pub fn set_simulation(&self, outcome: Result<SimulationOutcome, String>) {
+        self.simulation
+            .write()
+            .expect("mock simulation lock")
+            .replace(outcome);
+    }
+
+    pub fn set_airdrop(&self, sig: Result<String, String>) {
+        self.airdrop
+            .write()
+            .expect("mock airdrop lock")
+            .replace(sig);
     }
 }
 
@@ -656,6 +1030,96 @@ impl SolanaRpcVerifier for MockSolanaVerifier {
                 ));
             }
             Ok(ev)
+        })
+    }
+
+    fn get_balance_lamports<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.balances
+                .read()
+                .expect("mock balances lock")
+                .get(address.trim())
+                .cloned()
+                .ok_or_else(|| SolanaError::RpcError("not supported".into()))
+        })
+    }
+
+    fn get_token_balances<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<TokenBalance>, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.token_balances
+                .read()
+                .expect("mock token balances lock")
+                .get(owner.trim())
+                .cloned()
+                .ok_or_else(|| SolanaError::RpcError("not supported".into()))
+        })
+    }
+
+    fn get_recent_signatures<'a>(
+        &'a self,
+        address: &'a str,
+        limit: u8,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<SignatureInfo>, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            let sigs = self
+                .recent_signatures
+                .read()
+                .expect("mock recent signatures lock")
+                .get(address.trim())
+                .cloned()
+                .unwrap_or_default();
+            Ok(sigs.into_iter().take(limit.min(5) as usize).collect())
+        })
+    }
+
+    fn account_exists<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            Ok(self
+                .account_exists
+                .read()
+                .expect("mock account exists lock")
+                .get(address.trim())
+                .cloned()
+                .unwrap_or(false))
+        })
+    }
+
+    fn simulate_transaction<'a>(
+        &'a self,
+        _transaction_base64: &'a str,
+        _watch: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = Result<SimulationOutcome, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.simulation
+                .read()
+                .expect("mock simulation lock")
+                .clone()
+                .unwrap_or(Err("not supported".to_string()))
+                .map_err(|e| SolanaError::RpcError(e))
+        })
+    }
+
+    fn request_airdrop<'a>(
+        &'a self,
+        _address: &'a str,
+        _lamports: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<String, SolanaError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.airdrop
+                .read()
+                .expect("mock airdrop lock")
+                .clone()
+                .unwrap_or(Err("not supported".to_string()))
+                .map_err(|e| SolanaError::RpcError(e))
         })
     }
 }

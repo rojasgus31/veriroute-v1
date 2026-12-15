@@ -16,16 +16,18 @@ pub use attestation::{
 pub use channel::{verify_and_claim_channel_voucher, ChannelAccountState, SignedChannelVoucher};
 pub use receipt::{
     commit, new_salt, receipt_checks, receipt_digest_hex, sign_receipt, verify_receipt,
-    AuthorityKind, ReceiptChecks,
-    PrivacyLevel, ReceiptFacts, ReceiptPayload, ReceiptPrivacy, ReceiptSource, SignedReceipt,
-    RECEIPT_SCHEMA,
+    AuthorityKind, PrivacyLevel, ReceiptChecks, ReceiptFacts, ReceiptPayload, ReceiptPrivacy,
+    ReceiptSource, SignedReceipt, RECEIPT_SCHEMA,
 };
 pub use rpc::{
+    parse_get_balance, parse_get_recent_signatures, parse_get_token_balances,
     parse_json_parsed_burn_tx, parse_json_parsed_memo_tx, parse_json_parsed_usdc_transfer_tx,
-    JsonRpcSolanaVerifier, MemoAnchor, MockSolanaVerifier, SolanaRpcVerifier,
-    SolanaSettlementConfig, VerifiedBurnEvent, VerifiedTransferEvent, DEFAULT_DEVNET_CREDIT_MINT,
-    DEFAULT_DEVNET_TREASURY_USDC_ATA, DEFAULT_DEVNET_TREASURY_WALLET, DEVNET_USDC_MINT,
-    MAINNET_USDC_MINT, SPL_TOKEN_2022_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID,
+    parse_simulate_transaction, AccountSnapshot, JsonRpcSolanaVerifier, MemoAnchor,
+    MockSolanaVerifier, SignatureInfo, SimulationOutcome, SolanaRpcVerifier,
+    SolanaSettlementConfig, TokenBalance, VerifiedBurnEvent, VerifiedTransferEvent,
+    DEFAULT_DEVNET_CREDIT_MINT, DEFAULT_DEVNET_TREASURY_USDC_ATA, DEFAULT_DEVNET_TREASURY_WALLET,
+    DEVNET_USDC_MINT, MAINNET_USDC_MINT, SPL_TOKEN_2022_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID,
+    SYSTEM_PROGRAM_ID,
 };
 pub use settlement::{
     activate_credit_burn, apply_verified_burn, apply_verified_x402_transfer, build_x402_challenge,
