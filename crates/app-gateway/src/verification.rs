@@ -405,8 +405,9 @@ async fn execute_audit(
                     GatewayError::UpstreamFailure(format!("provider returned HTTP {status_code}"))
                 });
             }
-            return Err(GatewayError::InvalidRequest(format!(
-                "{provider_name} returned HTTP {status_code} (missing or invalid operator API key). Click '+ Provider keys' at the top right to paste your key, or test 'SunRoute Devnet Sandbox' right now with zero keys!"
+            return Err(GatewayError::InvalidRequest(upstream_failure_message(
+                &provider_name,
+                status_code,
             )));
         }
         Err(net_err) => {
@@ -710,4 +711,59 @@ pub async fn list_audits_handler(
         "authority_pubkey": state.authority_signer().pubkey_base58(),
         "audits": audits,
     })))
+}
+
+/// Operator-facing message for a non-success upstream status on the legacy
+/// check route. Never includes the provider's response body.
+fn upstream_failure_message(provider_name: &str, status: u16) -> String {
+    match status {
+        401 | 403 => format!(
+            "{provider_name} rejected the API key (HTTP {status}). Click '+ Provider keys' to paste a valid key."
+        ),
+        404 => format!(
+            "{provider_name} does not recognise this model (HTTP 404). The model may have been retired; add current models from Providers → Add."
+        ),
+        429 => format!(
+            "{provider_name} is rate-limiting this check (HTTP 429). Try again shortly."
+        ),
+        _ => format!("{provider_name} returned HTTP {status}."),
+    }
+}
+
+#[cfg(test)]
+mod failure_message_tests {
+    use super::upstream_failure_message;
+
+    #[test]
+    fn auth_statuses_blame_the_key() {
+        for s in [401u16, 403] {
+            assert_eq!(
+                upstream_failure_message("OpenRouter", s),
+                format!("OpenRouter rejected the API key (HTTP {s}). Click '+ Provider keys' to paste a valid key.")
+            );
+        }
+    }
+
+    #[test]
+    fn not_found_blames_the_model_not_the_key() {
+        let m = upstream_failure_message("OpenRouter", 404);
+        assert_eq!(m, "OpenRouter does not recognise this model (HTTP 404). The model may have been retired; add current models from Providers → Add.");
+        assert!(!m.contains("API key"));
+    }
+
+    #[test]
+    fn rate_limit_message() {
+        assert_eq!(
+            upstream_failure_message("OpenRouter", 429),
+            "OpenRouter is rate-limiting this check (HTTP 429). Try again shortly."
+        );
+    }
+
+    #[test]
+    fn other_statuses_are_plain() {
+        assert_eq!(
+            upstream_failure_message("OpenRouter", 500),
+            "OpenRouter returned HTTP 500."
+        );
+    }
 }
