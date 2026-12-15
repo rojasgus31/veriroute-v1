@@ -202,7 +202,7 @@ export function PersonalChat({
             </div>
           </div>
           <p className="m-0 text-xs text-muted-foreground">
-            Lets the model propose devnet actions. Nothing is sent without your approval.
+            Lets the model propose devnet actions. Your connected wallet is used automatically — you don't need to paste your own address. Nothing is sent without your approval.
           </p>
         </div>
       )}

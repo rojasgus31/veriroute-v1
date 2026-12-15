@@ -148,7 +148,7 @@ fn catalog(payload: &Value) -> Option<Vec<CatalogModel>> {
 }
 
 /// System message injected when wallet tools are enabled. Fixed copy; only punctuation may change.
-const WALLET_TOOLS_SYSTEM: &str = "You can answer normally. If the user asks for a Solana devnet wallet action, reply with exactly one JSON object and nothing else, using one of these actions: get_balance, get_token_balances, get_recent_transactions (optional \"limit\" 1-5), transfer_sol and transfer_spl (fields \"to\" and \"amount\" as a decimal string), create_token_account, request_airdrop (field \"amount\" as a decimal string). Only use addresses the user wrote in their message. Never invent addresses or amounts. Example: {\"action\":\"transfer_sol\",\"to\":\"<address from the user>\",\"amount\":\"0.01\"}. For anything else, answer normally.";
+const WALLET_TOOLS_SYSTEM: &str = "You can answer normally. If the user asks for a Solana devnet wallet action, reply with exactly one JSON object and nothing else, using one of these actions: get_balance, get_token_balances, get_recent_transactions (optional \"limit\" 1-5), transfer_sol and transfer_spl (fields \"to\" and \"amount\" as a decimal string), create_token_account, request_airdrop (field \"amount\" as a decimal string). The user's own connected wallet is already linked by SunRoute and is used automatically for balance, token-balance, transaction-history, airdrop and sending actions, so never ask the user for their own wallet address — emit the intent JSON directly. Only use recipient addresses the user wrote in their message. Never invent addresses or amounts. Example: {\"action\":\"transfer_sol\",\"to\":\"<address from the user>\",\"amount\":\"0.01\"}. For anything else, answer normally.";
 
 fn chat_payload(model: &str, prompt: &str, zdr_requested: bool, wallet_tools: bool) -> Value {
     let mut messages: Vec<Value> = vec![];
@@ -754,6 +754,27 @@ mod tests {
             .unwrap()
             .iter()
             .any(|p| p["id"] == "web" && p["enabled"] == false));
+    }
+
+    #[test]
+    fn wallet_tools_system_tells_the_model_the_wallet_is_already_linked() {
+        let request = chat_payload("maker/model:free", "What is my balance?", false, true);
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        let system = messages[0]["content"].as_str().unwrap();
+        assert_eq!(messages[0]["role"], "system");
+        // The connected wallet is implicit: the model must emit the intent, not ask for it.
+        assert!(
+            system.contains("already linked"),
+            "system prompt must say the wallet is already linked: {system}"
+        );
+        assert!(
+            system.contains("never ask the user for their own wallet address"),
+            "system prompt must forbid asking for the user's own address: {system}"
+        );
+        // Off: no system message at all.
+        let plain = chat_payload("maker/model:free", "hi", false, false);
+        assert_eq!(plain["messages"].as_array().unwrap().len(), 1);
     }
 
     #[test]

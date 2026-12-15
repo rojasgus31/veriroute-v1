@@ -6,7 +6,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
-import { signAndSendPrepared } from "@/lib/solanaDevnetTopup";
+import { connectSolanaBrowserWallet, signAndSendPrepared } from "@/lib/solanaDevnetTopup";
 import { PendingButton, TAP } from "../parts";
 import type { WalletAction } from "../useStudio";
 
@@ -60,6 +60,7 @@ export function WalletActionCard({
   const [status, setStatus] = useState<"idle" | "signing" | "signed" | "cancelled">("idle");
   const [error, setError] = useState("");
   const [signature, setSignature] = useState<string | null>(null);
+  const [connectedAddress, setConnectedAddress] = useState<string | null>(null);
   const refreshedRef = useRef(false);
 
   const proposal = actionState.type === "proposal" ? actionState : null;
@@ -67,15 +68,27 @@ export function WalletActionCard({
     ? Math.max(0, proposal.expires_at - Math.floor(Date.now() / 1000))
     : 0;
   const expired = !!proposal && remaining <= 0;
-  const connected = !!wallet;
+  const effectiveWallet = wallet ?? connectedAddress;
+  const connected = !!effectiveWallet;
+  const walletMismatch = !!effectiveWallet && !!proposal && proposal.fee_payer !== effectiveWallet;
+
+  async function connectPhantom(): Promise<void> {
+    setError("");
+    try {
+      const addr = await connectSolanaBrowserWallet();
+      setConnectedAddress(addr);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not connect the wallet.");
+    }
+  }
 
   async function refreshAction(): Promise<void> {
-    if (!wallet || !proposal) return;
+    if (!effectiveWallet || !proposal) return;
     setError("");
     try {
       const next = await post<WalletAction>("/v1/wallet-actions/refresh", {
         token: proposal.token,
-        wallet,
+        wallet: effectiveWallet,
       });
       refreshedRef.current = true;
       setActionState(next);
@@ -98,7 +111,7 @@ export function WalletActionCard({
   }, [proposal, expired, status]);
 
   async function approve() {
-    if (!wallet || !proposal || status === "signing") return;
+    if (!effectiveWallet || !proposal || status === "signing") return;
     setError("");
     setStatus("signing");
     try {
@@ -108,7 +121,7 @@ export function WalletActionCard({
           message_base58: proposal.message_base58 ?? undefined,
           caip2_chain: proposal.caip2_chain,
         },
-        wallet,
+        effectiveWallet,
       );
       setSignature(sig);
       setStatus("signed");
@@ -121,7 +134,7 @@ export function WalletActionCard({
         try {
           const next = await post<WalletAction>("/v1/wallet-actions/refresh", {
             token: proposal.token,
-            wallet,
+            wallet: effectiveWallet,
           });
           setActionState(next);
           setError("The transaction expired; a fresh preview is ready below. Review and approve again.");
@@ -262,7 +275,7 @@ export function WalletActionCard({
               variant="destructive"
               className={TAP}
               pendingLabel="Waiting for wallet"
-              disabled={!connected || expired || status === "signing"}
+              disabled={!connected || walletMismatch || expired || status === "signing"}
               onAction={approve}
             >
               Approve and sign
@@ -274,8 +287,16 @@ export function WalletActionCard({
         )}
 
         {!connected && status !== "signed" && (
-          <p className="m-0 pt-2 text-xs text-muted-foreground">
-            Connect a wallet to sign this transaction.
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <PendingButton variant="outline" size="sm" className={TAP} pendingLabel="Connecting" onAction={connectPhantom}>
+              Connect Phantom
+            </PendingButton>
+            <span className="text-xs text-muted-foreground">Connect the wallet that will sign this transaction.</span>
+          </div>
+        )}
+        {walletMismatch && (
+          <p role="alert" className="m-0 pt-1 text-xs text-destructive">
+            The connected account differs from this transaction's wallet. Switch accounts in Phantom, or cancel and send again.
           </p>
         )}
 

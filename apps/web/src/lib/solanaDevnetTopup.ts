@@ -114,7 +114,25 @@ export interface PreparedTransaction {
  */
 export async function signAndSendPrepared(prepared: PreparedTransaction, payerWallet: string): Promise<string> {
   const stdWallet = findSolanaStandardWallet();
-  const stdAccount = stdWallet?.accounts.find((a) => a.address === payerWallet);
+  let stdAccount = stdWallet?.accounts.find((a) => a.address === payerWallet);
+  // Phantom connected through its legacy interface may expose no wallet-standard
+  // accounts until standard:connect runs; populate them instead of falling through.
+  if (stdWallet && !stdAccount && "standard:connect" in stdWallet.features) {
+    try {
+      const connectFeat = stdWallet.features["standard:connect"] as StandardConnectFeature;
+      const connected = await connectFeat.connect();
+      stdAccount = connected.accounts.find((a) => a.address === payerWallet);
+      if (!stdAccount && payerWallet && connected.accounts[0]) {
+        throw new Error(
+          `The connected wallet account (${connected.accounts[0].address}) does not match this transaction's wallet (${payerWallet}). Switch accounts in Phantom and try again.`
+        );
+      }
+      stdAccount = stdAccount || connected.accounts[0];
+    } catch (e) {
+      // A mismatch error above is the actionable one; anything else falls through to legacy.
+      if (e instanceof Error && e.message.includes("does not match this transaction's wallet")) throw e;
+    }
+  }
   const legacy = (window as unknown as { solana?: InjectedLegacySolana }).solana;
   const chainId = (prepared.caip2_chain || "solana:devnet") as `solana:${string}`;
   let txSignature = "";
