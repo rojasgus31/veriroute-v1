@@ -79,6 +79,10 @@ pub struct SignedReceipt {
     /// Added by the client after anchoring. Not covered by the signature.
     #[serde(default)]
     pub anchor_signature: Option<String>,
+    /// Signature of an approved wallet action linked to this receipt by the client.
+    /// Not covered by the signature.
+    #[serde(default)]
+    pub action_signature: Option<String>,
 }
 
 /// 32 random bytes, returned to the requester once and never stored.
@@ -119,6 +123,7 @@ pub fn sign_receipt(
         authority_pubkey: signer.pubkey_base58().to_string(),
         signature_base58,
         anchor_signature: None,
+        action_signature: None,
     })
 }
 
@@ -260,6 +265,17 @@ mod tests {
         let mut signed = sign_receipt(&signer(), payload()).unwrap();
         signed.anchor_signature = Some("5xAnchorSignature".into());
         verify_receipt(&signed).unwrap();
+    }
+
+    #[test]
+    fn action_signature_does_not_change_the_digest_or_verification() {
+        let mut signed = sign_receipt(&signer(), payload()).unwrap();
+        let digest_before = signed.payload_sha256_hex.clone();
+        signed.action_signature = Some("5xActionSignature".into());
+        verify_receipt(&signed).unwrap();
+        assert_eq!(signed.payload_sha256_hex, digest_before);
+        let checks = receipt_checks(&signed);
+        assert!(checks.digest_ok && checks.signature_ok);
     }
 
     #[test]

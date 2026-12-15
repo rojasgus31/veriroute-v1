@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpIcon, BotIcon, MessageSquareIcon, NetworkIcon, TriangleAlertIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -16,7 +16,9 @@ import type { ChatItem, Studio } from "../useStudio";
 import { LinkCards, extractLinks } from "./LinkCards";
 import { MessageMarkdown } from "./Markdown";
 import { ReceiptCard } from "./ReceiptCard";
-import { ReceiptPanel } from "./ReceiptPanel";
+import { ReceiptPanel, ReceiptWalletContext } from "./ReceiptPanel";
+import { WalletActionCard } from "./WalletActionCard";
+import { setActionSignature } from "../receiptStore";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 
 function UserMessage({ item }: { item: ChatItem }) {
@@ -30,6 +32,8 @@ function UserMessage({ item }: { item: ChatItem }) {
 }
 
 function AssistantMessage({ item }: { item: ChatItem }) {
+  const wallet = useContext(ReceiptWalletContext);
+  const [actionSigned, setActionSigned] = useState(false);
   const links = useMemo(() => (item.error ? [] : extractLinks(item.text)), [item.text, item.error]);
   return (
     <div className="flex gap-3 duration-300 animate-in fade-in-0 slide-in-from-bottom-1">
@@ -50,7 +54,23 @@ function AssistantMessage({ item }: { item: ChatItem }) {
         )}
         {!item.error && <LinkCards links={links} />}
         {item.receipt && <ReceiptCard receipt={item.receipt} />}
-        {item.issued && item.details && <ReceiptPanel issued={item.issued} details={item.details} />}
+        {item.walletAction && (
+          <WalletActionCard
+            action={item.walletAction}
+            wallet={wallet}
+            onResult={(signature) => {
+              if (item.issued) setActionSignature(item.issued.receipt, signature);
+              setActionSigned(true);
+            }}
+          />
+        )}
+        {item.issued && item.details && (
+          <ReceiptPanel
+            key={actionSigned ? "signed" : "pending"}
+            issued={item.issued}
+            details={item.details}
+          />
+        )}
       </div>
     </div>
   );

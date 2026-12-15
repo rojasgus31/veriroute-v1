@@ -45,10 +45,34 @@ export interface ChatReceipt {
   model: string;
 }
 
+export type Proposal = {
+  token: string;
+  expires_at: number;
+  summary: string;
+  kind: string;
+  to?: string | null;
+  amount_display: string;
+  fee_payer: string;
+  extra_rent_lamports: number;
+  payer_lamports_change?: number | null;
+  simulation_logs: string[];
+  transaction_base64: string;
+  message_base58?: string | null;
+  caip2_chain: string;
+};
+
+export type WalletAction =
+  | { kind: "read"; title: string; rows: [string, string][] }
+  | { kind: "proposal"; proposal: Proposal }
+  | { kind: "blocked"; reason: string }
+  | { kind: "rejected"; reason: string };
+
 export interface ChatItem {
   /** Personal OpenRouter replies carry a signed receipt and what OpenRouter reported. */
   issued?: IssuedReceipt;
   details?: ReplyDetails;
+  /** Wallet action proposed by the model (wallet tools only). */
+  walletAction?: WalletAction;
   id: string;
   role: "user" | "assistant";
   text: string;

@@ -13,7 +13,7 @@ import {
   type IssuedReceipt, type OpenRouterModel, type ReplyDetails,
 } from "../openRouterApi";
 import { loadOpenRouterKey } from "../openRouterKeyStore";
-import type { ChatItem } from "../useStudio";
+import type { ChatItem, WalletAction } from "../useStudio";
 import { ChatSurface } from "./ChatView";
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -25,9 +25,10 @@ const TONE = { good: "secondary", warn: "outline", muted: "outline" } as const;
  * restrict routing and only offers models with a listed zero-retention route.
  */
 export function PersonalChat({
-  wallet, onManage, onConnection, source, onUseGateway,
+  wallet, cluster, onManage, onConnection, source, onUseGateway,
 }: {
   wallet: string | null;
+  cluster?: string;
   onManage: () => void;
   onConnection: (count: number | null) => void;
   source?: React.ReactNode;
@@ -37,6 +38,8 @@ export function PersonalChat({
   const [models, setModels] = useState<OpenRouterModel[] | null>(null);
   const [selection, setSelection] = useState("");
   const [strict, setStrict] = useState(false);
+  const [walletTools, setWalletTools] = useState(false);
+  const walletToolsAvailable = !!wallet && cluster === "devnet";
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -96,12 +99,17 @@ export function PersonalChat({
     setSending(true);
     setError("");
     try {
-      const result = await openRouterRequest<{ text: string; receipt: ReplyDetails; signed_receipt?: IssuedReceipt }>(
-        "chat", key, { model: selected.id, prompt: text, zdr_requested: strict, ...(wallet && { wallet }) },
+      const result = await openRouterRequest<{ text: string; receipt: ReplyDetails; signed_receipt?: IssuedReceipt; wallet_action?: WalletAction }>(
+        "chat", key, {
+          model: selected.id, prompt: text, zdr_requested: strict,
+          ...(wallet && { wallet }),
+          ...(walletTools && wallet && walletToolsAvailable ? { wallet_tools: true } : {}),
+        },
       );
       setItems((cur) => [...cur, {
         id: newId(), role: "assistant", text: result.text,
         details: result.receipt, issued: result.signed_receipt,
+        walletAction: result.wallet_action,
       }]);
     } catch (e) {
       setItems((cur) => [...cur, {
@@ -176,6 +184,22 @@ export function PersonalChat({
           {" "}Neither mode proves a prompt was not stored. SunRoute does not save prompts or replies.
         </p>
       </div>
+      {walletToolsAvailable && (
+        <div className="grid gap-2 rounded-lg border border-border p-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground">Wallet tools</span>
+            <div role="group" aria-label="Wallet tools" className="inline-flex rounded-lg border border-border p-0.5">
+              <Button size="sm" variant={!walletTools ? "secondary" : "ghost"}
+                aria-pressed={!walletTools} disabled={sending} onClick={() => setWalletTools(false)}>Off</Button>
+              <Button size="sm" variant={walletTools ? "secondary" : "ghost"}
+                aria-pressed={walletTools} disabled={sending} onClick={() => setWalletTools(true)}>On</Button>
+            </div>
+          </div>
+          <p className="m-0 text-xs text-muted-foreground">
+            Lets the model propose devnet actions. Nothing is sent without your approval.
+          </p>
+        </div>
+      )}
       {error && <p role="alert" className="m-0 text-sm text-destructive">{error}</p>}
     </div>
   );

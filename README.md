@@ -128,6 +128,14 @@ wallet is a claim the gateway does not check beyond its format). "Listed",
 
 **Smoke check.** `bash scripts/smoke_free_marketplace.sh` runs the receipt tests (marketplace reply → receipt → `POST /v1/receipts/verify` through the router, against a mock upstream), then starts a throwaway gateway on `127.0.0.1:${SMOKE_PORT:-8083}` and confirms verify/anchor reject a forged receipt. It does not call a real provider or the chain. Anchoring on real devnet needs a funded wallet and is checked by hand.
 
+### Wallet tools (devnet)
+
+In the personal OpenRouter chat, turn on **Wallet tools** (visible only with a connected devnet wallet) and the model may reply with one JSON action. SunRoute — not the model — validates it: the recipient address must appear in your own message, amounts are exact decimal strings capped at 1 SOL and 100 devnet USDC per action (`WALLET_ACTION_MAX_SOL` / `WALLET_ACTION_MAX_USDC` can only lower those caps), and everything outside the allow-list is refused. Allow-list: `get_balance`, `get_token_balances`, `get_recent_transactions` (max 5), `transfer_sol`, `transfer_spl` (devnet USDC only), `create_token_account`, `request_airdrop` (1 per wallet per hour, 5 per IP per day).
+
+For a transfer, SunRoute builds the transaction itself, simulates it on devnet, and shows you a preview: full recipient, exact amount, you as fee payer, any token-account rent, and the simulated balance change. A failed simulation never offers approval. Your wallet signs only after you click **Approve and sign**; your wallet pays the network fee (and token-account rent when a USDC account has to be created). Summaries are generated from the validated action, never from model text, and chain text (token names, memos) is never shown. Previews expire after 5 minutes; refreshing rebuilds and re-simulates the same validated action. When you sign, the transaction signature can be linked to that reply's receipt (`action_signature`, shown beside the anchor).
+
+What a preview proves: that SunRoute built this exact transaction from an action passing its rules and that devnet simulation accepted it at that moment. It does not prove the model understood you, that the recipient is who you intended (check the full address), or that the transaction will still land after you sign.
+
 - `GET /` — Built-in interactive dark-mode **Shadow API Truth Board** & `x402` playground
 - `GET /health` — Cluster, token symbols, fee basis points, and demo-mode health status
 - `GET /v1/models` — OpenAI-compatible model catalog (cached 20s TTL, excludes canary-breached providers)

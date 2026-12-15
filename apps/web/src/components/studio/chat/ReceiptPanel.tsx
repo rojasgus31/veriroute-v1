@@ -70,9 +70,11 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
   const connected = useContext(ReceiptWalletContext);
   const [receipt, setReceipt] = useState<SignedReceipt>(() => {
     const stored = listReceipts().find((r) => r.payload.receipt_id === issued.receipt.payload.receipt_id);
-    return stored?.anchor_signature && !issued.receipt.anchor_signature
-      ? { ...issued.receipt, anchor_signature: stored.anchor_signature }
-      : issued.receipt;
+    return {
+      ...issued.receipt,
+      anchor_signature: issued.receipt.anchor_signature ?? stored?.anchor_signature ?? null,
+      action_signature: issued.receipt.action_signature ?? stored?.action_signature ?? null,
+    };
   });
   const [checks, setChecks] = useState<Checks | null>(null);
   const [error, setError] = useState("");
@@ -187,6 +189,14 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
             <a className="font-mono underline" target="_blank" rel="noreferrer"
               href={`https://explorer.solana.com/tx/${encodeURIComponent(receipt.anchor_signature)}?cluster=devnet`}>
               {short(receipt.anchor_signature, 8)}
+            </a>
+          </Row>
+        )}
+        {receipt.action_signature && (
+          <Row label="Wallet action">
+            <a className="font-mono underline" target="_blank" rel="noreferrer"
+              href={`https://explorer.solana.com/tx/${encodeURIComponent(receipt.action_signature)}?cluster=devnet`}>
+              {short(receipt.action_signature, 8)}
             </a>
           </Row>
         )}

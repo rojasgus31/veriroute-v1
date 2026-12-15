@@ -27,11 +27,22 @@ function write(receipts: SignedReceipt[]) {
 export function saveReceipt(receipt: SignedReceipt) {
   const id = receipt.payload.receipt_id;
   const existing = listReceipts().find((r) => r.payload.receipt_id === id);
-  // Saving the same receipt again must not drop an anchor recorded earlier.
-  const merged = existing?.anchor_signature && !receipt.anchor_signature
-    ? { ...receipt, anchor_signature: existing.anchor_signature }
-    : receipt;
+  // Saving the same receipt again must not drop an anchor or action signature recorded earlier.
+  const merged: SignedReceipt = {
+    ...receipt,
+    anchor_signature: receipt.anchor_signature ?? existing?.anchor_signature ?? null,
+    action_signature: receipt.action_signature ?? existing?.action_signature ?? null,
+  };
   write([merged, ...listReceipts().filter((r) => r.payload.receipt_id !== id)]);
+}
+
+/** Records the linked wallet-action signature. A receipt that is not stored yet is saved with it. */
+export function setActionSignature(receipt: SignedReceipt, signature: string): boolean {
+  const id = receipt.payload.receipt_id;
+  const stored = listReceipts();
+  const next = { ...(stored.find((r) => r.payload.receipt_id === id) ?? receipt), action_signature: signature };
+  write([next, ...stored.filter((r) => r.payload.receipt_id !== id)]);
+  return listReceipts().some((r) => r.payload.receipt_id === id && r.action_signature === signature);
 }
 
 /** Records the anchor. A receipt that is not stored yet is saved with the signature. Returns whether it was saved. */

@@ -56,4 +56,8 @@ code=$(post /v1/receipts/verify '{"receipt":{"payload":{"schema":"other"}}}')
 code=$(post /v1/receipts/anchor "{\"receipt\":$FORGED,\"wallet\":\"6cGXszer5keoaWm8Co5G9f4KGBThuGz4NsKTqYij1emg\"}")
 [ "$code" = 400 ] || fail "anchor of a forged receipt: HTTP $code (expected 400)"
 
-echo "smoke ok: receipt tests passed; live verify/anchor reject forged receipts"
+# Wallet-action refresh must refuse a malformed token before any RPC call.
+code=$(post /v1/wallet-actions/refresh '{"token":"garbage","wallet":"6cGXszer5keoaWm8Co5G9f4KGBThuGz4NsKTqYij1emg"}')
+[ "$code" -ge 400 ] && [ "$code" -lt 500 ] || fail "malformed wallet-action token: HTTP $code (expected 4xx)"
+
+echo "smoke ok: receipt tests passed; live verify/anchor reject forged receipts; malformed wallet-action token refused"

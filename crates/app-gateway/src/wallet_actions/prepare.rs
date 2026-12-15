@@ -1,18 +1,15 @@
 //! Action preparation: turns a validated intent into an unsigned transaction preview
 //! that the user's wallet signs, or a read-only result rendered by SunRoute.
 
+use super::limits::{check_and_record_airdrop, RejectReasonLimit};
+use super::token::mint_token;
 use super::{Caps, Intent, RejectReason};
-use super::limits::check_and_record_airdrop;
-use super::limits::RejectReasonLimit;
-use super::token::{mint_token, TokenError};
 use app_solana::{
-    build_create_token_account_wire_tx, build_sol_transfer_wire_tx,
-    build_usdc_transfer_wire_tx, DEVNET_USDC_MINT, SPL_TOKEN_PROGRAM_ID,
-    TOKEN_ACCOUNT_RENT_LAMPORTS, derive_associated_token_address,
+    build_create_token_account_wire_tx, build_sol_transfer_wire_tx, build_usdc_transfer_wire_tx,
 };
-use axum::extract::{Json, State};
 use serde::Deserialize;
 use std::sync::Arc;
+
 use crate::AppState;
 
 /// Outcome of running an intent: a read-only result, a signed-pending proposal, a blocked
@@ -137,8 +134,7 @@ async fn run_get_token_balances(state: &crate::AppState, wallet: &str) -> Wallet
             }
         }
         Err(_) => WalletAction::Blocked {
-            reason: "Could not reach devnet to read token balances. Try again shortly."
-                .to_string(),
+            reason: "Could not reach devnet to read token balances. Try again shortly.".to_string(),
         },
     }
 }
@@ -148,7 +144,11 @@ async fn run_get_recent_signatures(
     wallet: &str,
     limit: u8,
 ) -> WalletAction {
-    match state.solana_verifier().get_recent_signatures(wallet, limit).await {
+    match state
+        .solana_verifier()
+        .get_recent_signatures(wallet, limit)
+        .await
+    {
         Ok(sigs) => {
             let rows: Vec<(String, String)> = sigs
                 .into_iter()
@@ -158,10 +158,7 @@ async fn run_get_recent_signatures(
                         .block_time
                         .map(|t| t.to_string())
                         .unwrap_or_else(|| "pending".to_string());
-                    (
-                        s.signature,
-                        format!("{kind} slot {} {}", s.slot, time),
-                    )
+                    (s.signature, format!("{kind} slot {} {}", s.slot, time))
                 })
                 .collect();
             WalletAction::Read {
@@ -170,8 +167,7 @@ async fn run_get_recent_signatures(
             }
         }
         Err(_) => WalletAction::Blocked {
-            reason: "Could not reach devnet to read transactions. Try again shortly."
-                .to_string(),
+            reason: "Could not reach devnet to read transactions. Try again shortly.".to_string(),
         },
     }
 }
@@ -227,9 +223,11 @@ async fn run_transfer_sol(
         .get_balance_lamports(wallet)
         .await
         .unwrap_or(0);
-    let payer_change = sim.post_accounts.first().and_then(|a| a.as_ref()).map(|a| {
-        a.lamports as i64 - pre_balance as i64
-    });
+    let payer_change = sim
+        .post_accounts
+        .first()
+        .and_then(|a| a.as_ref())
+        .map(|a| a.lamports as i64 - pre_balance as i64);
     let token = mint_token(
         state.authority_signer(),
         &Intent::TransferSol {
@@ -274,13 +272,9 @@ async fn run_transfer_spl(
             reason: "Could not reach devnet. Try again shortly.".to_string(),
         };
     };
-    let Ok(prepared) = build_usdc_transfer_wire_tx(
-        wallet,
-        to,
-        app_solana::DEVNET_USDC_MINT,
-        micros,
-        &blockhash,
-    ) else {
+    let Ok(prepared) =
+        build_usdc_transfer_wire_tx(wallet, to, app_solana::DEVNET_USDC_MINT, micros, &blockhash)
+    else {
         return WalletAction::Blocked {
             reason: "Could not build the transaction.".to_string(),
         };
@@ -332,9 +326,11 @@ async fn run_transfer_spl(
     } else {
         0
     };
-    let payer_change = sim.post_accounts.first().and_then(|a| a.as_ref()).map(|a| {
-        a.lamports as i64 - pre_balance as i64
-    });
+    let payer_change = sim
+        .post_accounts
+        .first()
+        .and_then(|a| a.as_ref())
+        .map(|a| a.lamports as i64 - pre_balance as i64);
     let token = mint_token(
         state.authority_signer(),
         &Intent::TransferSpl {
@@ -361,12 +357,13 @@ async fn run_transfer_spl(
     })
 }
 
-async fn run_create_token_account(
-    state: &crate::AppState,
-    wallet: &str,
-    now: i64,
-) -> WalletAction {
-    if state.solana_verifier().account_exists(wallet).await.unwrap_or(false) {
+async fn run_create_token_account(state: &crate::AppState, wallet: &str, now: i64) -> WalletAction {
+    if state
+        .solana_verifier()
+        .account_exists(wallet)
+        .await
+        .unwrap_or(false)
+    {
         return WalletAction::Blocked {
             reason: "You already have a USDC token account.".to_string(),
         };
@@ -376,11 +373,9 @@ async fn run_create_token_account(
             reason: "Could not reach devnet. Try again shortly.".to_string(),
         };
     };
-    let Ok(prepared) = build_create_token_account_wire_tx(
-        wallet,
-        app_solana::DEVNET_USDC_MINT,
-        &blockhash,
-    ) else {
+    let Ok(prepared) =
+        build_create_token_account_wire_tx(wallet, app_solana::DEVNET_USDC_MINT, &blockhash)
+    else {
         return WalletAction::Blocked {
             reason: "Could not build the transaction.".to_string(),
         };
@@ -451,7 +446,11 @@ async fn run_request_airdrop(
         }
         Ok(()) => {}
     }
-    match state.solana_verifier().request_airdrop(wallet, lamports).await {
+    match state
+        .solana_verifier()
+        .request_airdrop(wallet, lamports)
+        .await
+    {
         Ok(sig) => WalletAction::Read {
             title: "Devnet airdrop".to_string(),
             rows: vec![("Airdropped".to_string(), sig)],
@@ -468,13 +467,8 @@ pub async fn refresh(
     wallet: &str,
     now: i64,
 ) -> Result<WalletAction, crate::GatewayError> {
-    let intent = super::token::open_token(
-        state.authority_signer(),
-        token,
-        wallet,
-        now,
-    )
-    .map_err(|e| crate::GatewayError::InvalidRequest(e.message().to_string()))?;
+    let intent = super::token::open_token(state.authority_signer(), token, wallet, now)
+        .map_err(|e| crate::GatewayError::InvalidRequest(e.message().to_string()))?;
 
     // Re-validate the amount against current caps (they may have been lowered).
     let caps = Caps::from_env();
@@ -504,7 +498,9 @@ pub async fn refresh(
 pub struct RefreshRequest {
     pub token: String,
     pub wallet: String,
-    pub now: i64,
+    /// Optional; the gateway clock is used when omitted.
+    #[serde(default)]
+    pub now: Option<i64>,
 }
 
 /// Axum handler for POST /v1/wallet-actions/refresh.
@@ -512,8 +508,16 @@ pub async fn refresh_handler(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
     axum::Json(request): axum::Json<RefreshRequest>,
 ) -> Result<axum::Json<WalletAction>, crate::GatewayError> {
-    let action = refresh(&state, &request.token, &request.wallet, request.now).await?;
+    let now = request.now.unwrap_or_else(|| unix_now());
+    let action = refresh(&state, &request.token, &request.wallet, now).await?;
     Ok(axum::Json(action))
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Extract a wallet action from a model reply, validate it against the user's prompt and wallet,

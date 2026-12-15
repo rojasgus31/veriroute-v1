@@ -56,6 +56,7 @@ export interface SignedReceipt {
   authority_pubkey: string;
   signature_base58: string;
   anchor_signature?: string | null;
+  action_signature?: string | null;
 }
 
 /** The signed receipt and the two salts that open its commitments. Shown once, never stored by the gateway. */
