@@ -1,3 +1,4 @@
+pub mod presets;
 pub mod registry;
 pub mod seed_catalog;
 pub mod ssrf_guard;
@@ -5,6 +6,9 @@ pub mod ssrf_guard;
 use app_db::DbError;
 use thiserror::Error;
 
+pub use presets::{
+    add_models_to_provider, preset, provider_presets, prune_missing_models, ProviderPreset,
+};
 pub use registry::{
     register_external_provider, select_best_route, select_best_route_from_db, ModelListingInput,
     RegisterProviderInput, RouteCandidate, INITIAL_EXTERNAL_TRUST_SCORE, MIN_ROUTABLE_TRUST_SCORE,
