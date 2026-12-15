@@ -1,12 +1,12 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
-import { DownloadIcon, ShieldCheckIcon } from "lucide-react";
+import { CopyIcon, DownloadIcon, ShieldCheckIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { signAndSendPrepared } from "@/lib/solanaDevnetTopup";
 import { PendingButton, TAP } from "../parts";
 import type { IssuedReceipt, ReplyDetails, SignedReceipt } from "../openRouterApi";
-import { saveReceipt } from "../receiptStore";
+import { listReceipts, saveReceipt, setAnchorSignature } from "../receiptStore";
 
 /** The wallet the user connected in Studio, if any. Anchoring is signed by it. */
 export const ReceiptWalletContext = createContext<string | null>(null);
@@ -70,6 +70,7 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
   const [receipt, setReceipt] = useState<SignedReceipt>(issued.receipt);
   const [checks, setChecks] = useState<Checks | null>(null);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
   const { payload } = receipt;
   const facts = payload.privacy.facts;
   const wallet = payload.wallet ?? connected;
@@ -92,7 +93,6 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
   async function anchor() {
     setError("");
     if (!wallet) {
-      setError("Connect a wallet in Account to anchor this receipt.");
       return;
     }
     try {
@@ -100,15 +100,28 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
       const signature = await signAndSendPrepared(prepared, wallet);
       const next = { ...receipt, anchor_signature: signature };
       setReceipt(next);
-      saveReceipt(next);
+      setAnchorSignature(payload.receipt_id, signature);
       await verify(next).catch(() => undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not anchor the receipt");
     }
   }
 
+  const exported = () => JSON.stringify({ ...issued, receipt }, null, 2);
+
+  async function copy() {
+    setError("");
+    try {
+      await navigator.clipboard.writeText(exported());
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Could not copy to the clipboard. Use Download instead.");
+    }
+  }
+
   function download() {
-    const blob = new Blob([JSON.stringify({ ...issued, receipt }, null, 2)], { type: "application/json" });
+    const blob = new Blob([exported()], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -118,7 +131,15 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
   }
 
   // Save on first view so an anchor can be re-checked after a reload.
-  useEffect(() => { saveReceipt(issued.receipt); }, [issued.receipt]);
+  // Then restore an anchor made earlier from the stored receipt with the same id.
+  useEffect(() => {
+    const id = issued.receipt.payload.receipt_id;
+    const stored = listReceipts().find((r) => r.payload.receipt_id === id);
+    saveReceipt(issued.receipt);
+    if (stored?.anchor_signature && !issued.receipt.anchor_signature) {
+      setReceipt((cur) => ({ ...cur, anchor_signature: stored.anchor_signature }));
+    }
+  }, [issued.receipt]);
 
   return (
     <details className="mt-3 rounded-xl border border-border bg-card text-sm">
@@ -142,7 +163,7 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
         </Row>
         <Row label="Signed by">
           <span className="font-mono">{short(receipt.authority_pubkey)}</span>
-          {payload.authority === "dev" && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">dev key</span>}
+          {payload.authority === "dev" && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">Development key — not production-signed</span>}
         </Row>
         <Row label="Digest"><span className="font-mono">{short(receipt.payload_sha256_hex, 10)}</span></Row>
         {receipt.anchor_signature && (
@@ -171,11 +192,12 @@ export function ReceiptPanel({ issued, details }: { issued: IssuedReceipt; detai
 
       <div className="flex flex-wrap gap-2 border-t border-border px-4 py-3">
         <PendingButton variant="outline" className={TAP} pendingLabel="Checking" onAction={runVerify}>Verify</PendingButton>
-        {!receipt.anchor_signature && (
+        {!receipt.anchor_signature && wallet && (
           <PendingButton variant="outline" className={TAP} pendingLabel="Waiting for wallet" onAction={anchor} disabled={wrongWallet}>
             Anchor on devnet
           </PendingButton>
         )}
+        <Button variant="ghost" className={TAP} onClick={() => void copy()}><CopyIcon /> {copied ? "Copied" : "Copy receipt JSON"}</Button>
         <Button variant="ghost" className={TAP} onClick={download}><DownloadIcon /> Download</Button>
       </div>
       {wrongWallet && <p className="m-0 px-4 pb-3 text-xs text-muted-foreground">This receipt names a different wallet than the one connected.</p>}

@@ -1,9 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { MessageMarkdown } from "./chat/Markdown";
 import { PageHeader } from "./parts";
 import { MarketplaceProvider } from "./MarketplaceProvider";
 import { marketplaceApi } from "./marketplaceApi";
@@ -38,21 +36,16 @@ type RequestRecord = {
 };
 
 const SESSION_STORAGE = "sunroute_marketplace_session";
-const MAX_PROMPT_BYTES = 16_000;
 const control = "min-h-10 rounded-lg border border-input bg-card px-3 text-sm text-foreground";
 
-export function Marketplace() {
+export function Marketplace({ onTry }: { onTry?: () => void } = {}) {
   const [session, setSession] = useState<Session | null>(null);
   const [listings, setListings] = useState<Listing[]>([]);
   const [selection, setSelection] = useState("");
   const [history, setHistory] = useState<RequestRecord[]>([]);
-  const [prompt, setPrompt] = useState("");
-  const [answer, setAnswer] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const selected = listings.find((listing) => listing.id === selection);
-  const promptBytes = new TextEncoder().encode(prompt).length;
   const providerId = selected?.owned_by;
   const [evidence, setEvidence] = useState<{ provider: string; checks: Check[] | null }>();
   const [evidenceRevision, setEvidenceRevision] = useState(0);
@@ -100,32 +93,6 @@ export function Marketplace() {
     return () => { active = false; };
   }, [providerId, evidenceRevision]);
 
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selected || !prompt.trim() || busy || promptBytes > MAX_PROMPT_BYTES) return;
-    setBusy(true);
-    setError("");
-    setAnswer("");
-    try {
-      const token = await startSession();
-      try {
-        const result = await marketplaceApi<{ choices?: { message?: { content?: string } }[] }>(
-          "chat/completions", { token, method: "POST", body: {
-            model: selected.id, max_tokens: 1024, messages: [{ role: "user", content: prompt.trim() }],
-          } },
-        );
-        setAnswer(result.choices?.[0]?.message?.content || "The provider returned no text");
-      } finally {
-        void loadHistory(token).catch(() => {});
-        void loadListings().catch(() => {});
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send the request");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const checks = evidence && evidence.provider === providerId ? evidence.checks : undefined;
   return (
     <div className="grid gap-8">
@@ -160,24 +127,15 @@ export function Marketplace() {
       </section>
       <section aria-labelledby="marketplace-chat" className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:p-6">
         <h2 id="marketplace-chat" className="m-0 text-base font-medium">Try a free model</h2>
-        <p className="m-0 text-sm text-muted-foreground">Start with a prompt. A free session opens without a wallet.</p>
-        <form onSubmit={send} className="grid gap-3">
-          <label className="grid gap-2 text-sm">Model and provider
-            <select className={control} value={selection} onChange={(event) => setSelection(event.target.value)} disabled={!listings.length || busy}>
-              {!listings.length && <option value="">No eligible listings</option>}
-              {listings.map((listing) => <option key={listing.id} value={listing.id}>{listing.model_slug} — {listing.provider_name}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-2 text-sm">Prompt
-            <Textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} aria-describedby="marketplace-prompt-limit" />
-          </label>
-          <p id="marketplace-prompt-limit" className="m-0 text-xs text-muted-foreground">
-            {promptBytes > MAX_PROMPT_BYTES ? "Prompt exceeds 16,000 bytes" : "Plain text, up to 16,000 bytes"}
-          </p>
-          <Button type="submit" className="justify-self-start" disabled={busy || !selected || !prompt.trim() || promptBytes > MAX_PROMPT_BYTES}>{busy ? "Routing…" : "Send free request"}</Button>
-        </form>
+        <p className="m-0 text-sm text-muted-foreground">Chat with a listing in Chat. A free session opens without a wallet, and each reply comes with a signed receipt.</p>
+        {onTry && <Button className="justify-self-start" onClick={onTry}>Open Chat on the marketplace</Button>}
+        <label className="grid gap-2 text-sm">Provider to inspect
+          <select className={control} value={selection} onChange={(event) => setSelection(event.target.value)} disabled={!listings.length}>
+            {!listings.length && <option value="">No eligible listings</option>}
+            {listings.map((listing) => <option key={listing.id} value={listing.id}>{listing.model_slug} — {listing.provider_name}</option>)}
+          </select>
+        </label>
         {error && <p role="alert" className="m-0 text-sm text-destructive">{error}</p>}
-        {answer && <div className="min-w-0 border-t border-border pt-4" aria-live="polite"><MessageMarkdown>{answer}</MessageMarkdown></div>}
         {selected && <div className="grid gap-2 border-t border-border pt-4 text-sm">
           <h3 className="m-0 font-medium">Evidence for {selected.provider_name}</h3>
           <p className="m-0 text-muted-foreground">A canary can detect a specific leak; it cannot prove zero retention.</p>
