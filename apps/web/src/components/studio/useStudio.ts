@@ -54,6 +54,22 @@ export interface ChatItem {
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
+/** The outcome of one provider check, as the gateway reported it. Shown inline on the provider row. */
+export interface CheckResult {
+  providerId: string;
+  providerName: string;
+  modelSlug: string;
+  ok: boolean;
+  auditId?: string;
+  latencyMs?: number;
+  trust?: number;
+  fingerprintPassed?: boolean;
+  canaryBreached?: boolean;
+  /** Why the check did not run or failed, when ok is false. */
+  message?: string;
+  at: number;
+}
+
 export type Notice = { kind: "ok" | "warn" | "err"; text: string } | null;
 
 export type WalletKind = "phantom" | "solflare";
@@ -139,6 +155,7 @@ export function useStudio() {
   const [messages, setMessages] = useState<ChatItem[]>([]);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
+  const [checks, setChecks] = useState<Record<string, CheckResult>>({});
 
   const refresh = useCallback(async () => {
     try {
@@ -333,9 +350,17 @@ export function useStudio() {
   }
 
   async function audit(p: Provider) {
+    const at = Date.now();
     const slug = models.find((m) => m.owned_by === p.provider_id)?.id;
+    const record = (r: Omit<CheckResult, "providerId" | "providerName" | "modelSlug" | "at">) =>
+      setChecks((c) => ({
+        ...c,
+        [p.provider_id]: { providerId: p.provider_id, providerName: p.name, modelSlug: slug ?? "", at, ...r },
+      }));
     if (!slug) {
-      setNotice({ kind: "warn", text: "Register a model for this provider first." });
+      const message = "Register a model for this provider first.";
+      record({ ok: false, message });
+      setNotice({ kind: "warn", text: message });
       return;
     }
     const { res, body } = await api("/v1/audits/run", {
@@ -344,11 +369,30 @@ export function useStudio() {
       body: JSON.stringify({ provider_id: p.provider_id, model_slug: slug, auditor_wallet: wallet }),
     });
     if (!res.ok) {
-      setNotice({ kind: "warn", text: body.error?.message || "Audit failed." });
+      const message = body.error?.message || `Check failed (${res.status}).`;
+      record({ ok: false, message });
+      setNotice({ kind: "warn", text: message });
       return;
     }
+    record({
+      ok: !body.canary_breached,
+      auditId: body.audit_id,
+      latencyMs: body.latency_ms,
+      trust: body.updated_trust_score,
+      fingerprintPassed: body.fingerprint_passed,
+      canaryBreached: body.canary_breached,
+      message: body.canary_breached ? "The provider fetched the canary link and was removed from routing." : undefined,
+    });
     await refresh();
     setNotice({ kind: "ok", text: `${p.name} checked in ${body.latency_ms} ms. Receipt signed.` });
+  }
+
+  function dismissCheck(providerId: string) {
+    setChecks((c) => {
+      const next = { ...c };
+      delete next[providerId];
+      return next;
+    });
   }
 
   async function simulateLeak(a: Audit) {
@@ -365,7 +409,7 @@ export function useStudio() {
   return {
     booting, demoMode, cluster, gatewayDown, wallet, apiKey, balanceUsd,
     providers, models, audits, selectedModel, setSelectedModel,
-    messages, sending, notice, setNotice,
+    messages, sending, notice, setNotice, checks, dismissCheck,
     refresh, startSession, connectWallet, disconnectWallet, send,
     registerProvider, saveProviderKey, audit, simulateLeak, resetDemo,
   };

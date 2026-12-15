@@ -730,18 +730,26 @@ async fn set_provider_keys_handler(
     state.require_operator(&headers)?;
 
     if req.provider_id.is_some() || req.endpoint_url.is_some() || req.api_key.is_some() {
-        let (Some(id), Some(url)) = (req.provider_id, req.endpoint_url) else {
-            return Err(GatewayError::InvalidRequest("Provider and destination are required.".into()));
+        let Some(id) = req.provider_id else {
+            return Err(GatewayError::InvalidRequest("Provider is required.".into()));
         };
-        let exists: bool = {
+        // The endpoint is looked up from the registry; a request may repeat it, but a different one is refused.
+        let stored: Option<String> = {
             let db = state.db.lock().await;
-            db.connection().query_row(
-                "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1 AND endpoint_url = ?2)",
-                params![id, url],
-                |row| row.get(0),
-            )?
+            db.connection()
+                .query_row(
+                    "SELECT endpoint_url FROM providers WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()?
         };
-        if !exists || id == "seed_sunroute_sandbox" || !url.starts_with("https://") {
+        let url = match (stored, req.endpoint_url) {
+            (Some(stored), Some(sent)) if sent.trim_end_matches('/') == stored.trim_end_matches('/') => stored,
+            (Some(stored), None) => stored,
+            _ => return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into())),
+        };
+        if id == "seed_sunroute_sandbox" || !url.starts_with("https://") {
             return Err(GatewayError::InvalidRequest("Select a registered HTTPS provider.".into()));
         }
         state.set_provider_key(&id, req.api_key.as_deref().unwrap_or(""));
@@ -1351,7 +1359,8 @@ async fn leaderboard_handler(
                 is_seeded,
                 created_at,
                 payout_wallet,
-                model_creator_wallet
+                model_creator_wallet,
+                endpoint_url
              FROM providers
              ORDER BY canary_breached ASC, trust_score DESC, name ASC",
         )?;
@@ -1370,6 +1379,7 @@ async fn leaderboard_handler(
                 "created_at": r.get::<_, i64>(5)?,
                 "payout_wallet": r.get::<_, Option<String>>(6)?,
                 "model_creator_wallet": r.get::<_, Option<String>>(7)?,
+                "endpoint_url": r.get::<_, String>(8)?,
             }))
         })?;
 
