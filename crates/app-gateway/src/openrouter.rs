@@ -214,6 +214,19 @@ where
     }
 }
 
+/// Next free models to try when the requested one stays rate-limited, in catalog order.
+/// Same eligibility as the chat gate (free status; in Strict mode the catalog only marks
+/// listed zero-retention routes as free). Capped at three so a saturated pool fails in
+/// bounded time instead of trying the whole catalog.
+fn fallback_models(models: &[CatalogModel], requested: &str) -> Vec<String> {
+    models
+        .iter()
+        .filter(|m| m.id != requested && m.status == "free")
+        .map(|m| m.id.clone())
+        .take(3)
+        .collect()
+}
+
 /// How long to wait before retrying a 429: the Retry-After header when it is a plain
 /// number of seconds (clamped to 1..=20), otherwise a short backoff by attempt.
 fn retry_delay(retry_after: Option<&str>, attempt: usize) -> Duration {
@@ -283,8 +296,10 @@ async fn openrouter_json(
     let client = CLIENT.as_ref().map_err(|_| unavailable())?;
     // Free-pool 429s are often per-minute upstream limits that clear in seconds; ride them
     // out here (honoring Retry-After) instead of failing the user's first attempt.
+    // Chat gets two in-request retries; the chat handler then falls back to other models
+    // instead of burning a minute on one saturated free model.
     let max_retries = match operation {
-        OpenRouterRequest::Chat(_) => 3,
+        OpenRouterRequest::Chat(_) => 2,
         _ => 1,
     };
     let mut attempt = 0usize;
@@ -614,18 +629,57 @@ pub(crate) async fn chat(
         ));
     }
     let started = Instant::now();
-    let payload = chat_payload(
-        &input.model,
-        prompt,
-        input.zdr_requested,
-        input.wallet_tools,
-    );
-    let response = retry_once_on_rate_limit(Duration::from_secs(3), || {
-        openrouter_json(&key, OpenRouterRequest::Chat(&payload))
-    })
-    .await?;
+    // Try the requested model first; if its free pool stays rate-limited, fall back to the
+    // next eligible free models. The receipt still names the requested model, and the
+    // response records which model was rate-limited via `rate_limit_fallback_from`.
+    let mut tried_model = input.model.clone();
+    let mut response = {
+        let payload = chat_payload(
+            &input.model,
+            prompt,
+            input.zdr_requested,
+            input.wallet_tools,
+        );
+        match retry_once_on_rate_limit(Duration::from_secs(3), || {
+            openrouter_json(&key, OpenRouterRequest::Chat(&payload))
+        })
+        .await
+        {
+            Ok(r) => r,
+            Err(mut last_err) => {
+                let mut found = None;
+                for candidate in fallback_models(&models, &input.model) {
+                    let fallback_payload = chat_payload(
+                        &candidate,
+                        prompt,
+                        input.zdr_requested,
+                        input.wallet_tools,
+                    );
+                    match retry_once_on_rate_limit(Duration::from_secs(3), || {
+                        openrouter_json(&key, OpenRouterRequest::Chat(&fallback_payload))
+                    })
+                    .await
+                    {
+                        Ok(r) => {
+                            found = Some(r);
+                            tried_model = candidate;
+                            break;
+                        }
+                        Err(e) => last_err = e,
+                    }
+                }
+                match found {
+                    Some(r) => r,
+                    None => return Err(last_err),
+                }
+            }
+        }
+    };
     let latency_ms = started.elapsed().as_millis();
     let mut result = chat_result(&response, &input.model, input.zdr_requested, latency_ms)?;
+    if tried_model != input.model {
+        result["rate_limit_fallback_from"] = json!(input.model);
+    }
     // `chat_result` already proved the reply has text, so the facts are present.
     if let Some(facts) = reply_facts(&response) {
         let privacy = crate::receipts::openrouter_privacy(
@@ -824,6 +878,32 @@ mod tests {
         )
         .to_string();
         assert!(message.contains("zero-retention endpoint"));
+    }
+
+    #[test]
+    fn fallback_models_skip_the_requested_and_ineligible() {
+        let model = |id: &str, status: &'static str| CatalogModel {
+            id: id.to_string(),
+            name: id.to_string(),
+            input_per_million: Some(0.0),
+            output_per_million: Some(0.0),
+            status,
+            retention_route: "none",
+            safety_retention: None,
+        };
+        let catalog = vec![
+            model("a/first:free", "free"),
+            model("b/paid", "paid"),
+            model("c/second:free", "free"),
+            model("d/third:free", "free"),
+            model("e/fourth:free", "free"),
+        ];
+        // Requested model excluded, paid skipped, capped at three fallbacks.
+        assert_eq!(
+            fallback_models(&catalog, "a/first:free"),
+            vec!["c/second:free", "d/third:free", "e/fourth:free"]
+        );
+        assert!(fallback_models(&catalog[..1], "a/first:free").is_empty());
     }
 
     #[test]
