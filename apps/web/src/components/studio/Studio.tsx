@@ -17,6 +17,8 @@ import { ProvidersView } from "./providers/ProvidersView";
 import { ChatView } from "./chat/ChatView";
 import { Marketplace } from "./Marketplace";
 import { OpenRouterConnection } from "./OpenRouterConnection";
+import { PersonalChat } from "./chat/PersonalChat";
+import { ReceiptWalletContext } from "./chat/ReceiptPanel";
 import { useStudio, type Provider, type Studio as StudioState } from "./useStudio";
 
 type View = "marketplace" | "chat" | "openrouter" | "providers" | "account";
@@ -271,20 +273,25 @@ export function Studio() {
           <Button variant="outline" className="mb-4 self-start" onClick={() => go("openrouter")}>Connect OpenRouter</Button>
         ) : null)}
         {view === "chat" && !personalChat && <ChatView s={s} onNeedKey={() => openKey(null)} goto={go} />}
-        <div hidden={view !== "openrouter" && !personalChat} className="pb-8">
-          <OpenRouterConnection
-            mode={personalChat ? "chat" : "setup"}
-            saved={openRouterSaved}
-            onChat={openPersonalChat}
-            onManage={() => go("openrouter")}
-            onConnection={updateOpenRouter}
-            onForget={() => {
-              window.localStorage.removeItem(OPENROUTER_ENTRY);
-              setOpenRouterSaved(false);
-              setOpenRouterModels(null);
-            }}
-          />
-        </div>
+        {personalChat && (
+          <ReceiptWalletContext.Provider value={s.wallet}>
+            <PersonalChat wallet={s.wallet} onManage={() => go("openrouter")} onConnection={updateOpenRouter} />
+          </ReceiptWalletContext.Provider>
+        )}
+        {view === "openrouter" && (
+          <div className="pb-8">
+            <OpenRouterConnection
+              saved={openRouterSaved}
+              onChat={openPersonalChat}
+              onConnection={updateOpenRouter}
+              onForget={() => {
+                window.localStorage.removeItem(OPENROUTER_ENTRY);
+                setOpenRouterSaved(false);
+                setOpenRouterModels(null);
+              }}
+            />
+          </div>
+        )}
         {view !== "chat" && view !== "openrouter" && (
           <div className="pb-[max(2rem,env(safe-area-inset-bottom))]">
             {view === "marketplace" && <Marketplace />}

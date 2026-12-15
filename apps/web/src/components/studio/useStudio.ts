@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { IssuedReceipt, ReplyDetails } from "./openRouterApi";
 
 export interface Provider {
   provider_id: string;
@@ -45,6 +46,9 @@ export interface ChatReceipt {
 }
 
 export interface ChatItem {
+  /** Personal OpenRouter replies carry a signed receipt and what OpenRouter reported. */
+  issued?: IssuedReceipt;
+  details?: ReplyDetails;
   id: string;
   role: "user" | "assistant";
   text: string;

@@ -101,6 +101,52 @@ export async function connectSolanaBrowserWallet(): Promise<string> {
   );
 }
 
+/** A transaction the gateway built and the wallet still has to sign. */
+export interface PreparedTransaction {
+  transaction_base64: string;
+  message_base58?: string;
+  caip2_chain?: string;
+}
+
+/**
+ * Hands a prepared transaction to the user's wallet to sign and send. Returns the signature.
+ * Throws if there is no wallet, it cannot sign, or the user cancels.
+ */
+export async function signAndSendPrepared(prepared: PreparedTransaction, payerWallet: string): Promise<string> {
+  const stdWallet = findSolanaStandardWallet();
+  const stdAccount = stdWallet?.accounts.find((a) => a.address === payerWallet);
+  const legacy = (window as unknown as { solana?: InjectedLegacySolana }).solana;
+  const chainId = (prepared.caip2_chain || "solana:devnet") as `solana:${string}`;
+  let txSignature = "";
+
+  if (stdWallet && stdAccount && "solana:signAndSendTransaction" in stdWallet.features) {
+    const signAndSend = stdWallet.features["solana:signAndSendTransaction"] as SolanaSignAndSendFeature;
+    const outputs = await signAndSend.signAndSendTransaction({
+      account: stdAccount,
+      transaction: decodeBase64ToBytes(String(prepared.transaction_base64)),
+      chain: chainId,
+      options: { commitment: "confirmed" },
+    });
+    if (!outputs?.[0]?.signature) {
+      throw new Error("Wallet did not return a transaction signature.");
+    }
+    txSignature = encodeBase58(outputs[0].signature);
+  } else if (legacy?.request) {
+    const legacyOut = await legacy.request({
+      method: "signAndSendTransaction",
+      params: { message: String(prepared.message_base58) },
+    });
+    txSignature = typeof legacyOut === "string" ? legacyOut : String(legacyOut?.signature || "");
+  } else {
+    throw new Error("Connected wallet does not support standard transaction signing. Try Phantom or Solflare.");
+  }
+
+  if (!txSignature) {
+    throw new Error("Transaction signing was cancelled or returned an empty signature.");
+  }
+  return txSignature;
+}
+
 export interface DevnetTopupResult {
   txSignature: string;
   payerWallet: string;
@@ -164,41 +210,8 @@ export async function topUpWithDevnetUsdc(params: {
     );
   }
 
-  const chainId = (prepJson.caip2_chain || "solana:devnet") as `solana:${string}`;
   const cluster = String(prepJson.cluster || "devnet");
-  let txSignature = "";
-
-  if (stdWallet && stdAccount && "solana:signAndSendTransaction" in stdWallet.features) {
-    const txBytes = decodeBase64ToBytes(String(prepJson.transaction_base64));
-    const signAndSend = stdWallet.features[
-      "solana:signAndSendTransaction"
-    ] as SolanaSignAndSendFeature;
-    const outputs = await signAndSend.signAndSendTransaction({
-      account: stdAccount,
-      transaction: txBytes,
-      chain: chainId,
-      options: { commitment: "confirmed" },
-    });
-    if (!outputs?.[0]?.signature) {
-      throw new Error("Wallet did not return a transaction signature.");
-    }
-    txSignature = encodeBase58(outputs[0].signature);
-  } else if (legacy?.request) {
-    const legacyOut = await legacy.request({
-      method: "signAndSendTransaction",
-      params: { message: String(prepJson.message_base58) },
-    });
-    txSignature =
-      typeof legacyOut === "string" ? legacyOut : String(legacyOut?.signature || "");
-  } else {
-    throw new Error(
-      "Connected wallet does not support standard transaction signing. Try Phantom or Solflare."
-    );
-  }
-
-  if (!txSignature) {
-    throw new Error("Transaction signing was cancelled or returned an empty signature.");
-  }
+  const txSignature = await signAndSendPrepared(prepJson, payerWallet);
 
   const settleRes = await fetch("/v1/credits/x402-settle", {
     method: "POST",
