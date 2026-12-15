@@ -106,7 +106,7 @@ export function ProviderConnect({
       setModels(null);
       setPicked(new Set());
       await s.refresh();
-      s.setNotice({ kind: "ok", text: `Added ${n} ${n === 1 ? "model" : "models"}` });
+      s.setNotice({ kind: "ok", text: `Added ${n} ${n === 1 ? "model" : "models"}. Open Chat → Gateway to use them.` });
       onDone();
     } catch {
       if (mine === req.current) setError("Could not reach the gateway.");
@@ -140,9 +140,10 @@ export function ProviderConnect({
                 key={p.id}
                 type="button"
                 aria-pressed={provider === p.id}
+                disabled={busy !== null}
                 onClick={() => choose(p.id)}
                 className={cn(
-                  "grid gap-0.5 rounded-xl border px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring",
+                  "grid gap-0.5 rounded-xl border px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-60",
                   provider === p.id && "border-primary bg-muted/50"
                 )}
               >
@@ -161,6 +162,7 @@ export function ProviderConnect({
                 id="pc-key"
                 type="password"
                 autoComplete="off"
+                disabled={busy !== null}
                 className="h-11 font-mono sm:h-9"
                 value={apiKey}
                 onChange={(e) => {

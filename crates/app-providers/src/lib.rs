@@ -14,7 +14,8 @@ pub use registry::{
     RegisterProviderInput, RouteCandidate, INITIAL_EXTERNAL_TRUST_SCORE, MIN_ROUTABLE_TRUST_SCORE,
 };
 pub use seed_catalog::{
-    free_demo_catalog, seed_database, SeedModelSpec, SeedProviderSpec,
+    free_demo_catalog, retire_stale_seed_models, seed_database, SeedModelSpec, SeedProviderSpec,
+    RETIRED_SEED_UPSTREAM_IDS,
 };
 pub use ssrf_guard::{validate_provider_endpoint, EndpointPolicy, ValidatedEndpoint};
 

@@ -1186,6 +1186,7 @@ async fn reset_demo_providers_handler(
     {
         let db = state.db.lock().await;
         app_providers::seed_database(&db, &state.brand)?;
+        app_providers::retire_stale_seed_models(&db)?;
         for spec in free_demo_catalog() {
             db.connection().execute(
                 "UPDATE providers SET trust_score = ?1, canary_breached = 0 WHERE id = ?2",

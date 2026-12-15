@@ -336,9 +336,9 @@ pub async fn flagship_landing_handler(State(state): State<Arc<AppState>>) -> Htm
       <div class="span-6 start-7">
         <ul class="rows" id="liveProviderRows">
           <li><span class="rows__name">{app_name} Devnet Sandbox<small>seed_sunroute_sandbox · zero-key trial</small></span><span class="rows__value">100/100</span></li>
-          <li><span class="rows__name">Google Gemini Free Tier<small>gemini-2.5-flash · zero-retention</small></span><span class="rows__value">98/100</span></li>
+          <li><span class="rows__name">Google Gemini Free Tier<small>gemini-3.5-flash-lite · zero-retention</small></span><span class="rows__value">98/100</span></li>
           <li><span class="rows__name">Groq LPU Inference<small>openai/gpt-oss-120b · sub-90ms</small></span><span class="rows__value">97/100</span></li>
-          <li><span class="rows__name">OpenRouter Free Router<small>meta-llama/llama-3.3-70b:free</small></span><span class="rows__value">94/100</span></li>
+          <li><span class="rows__name">OpenRouter Free Router<small>z-ai/glm-5.3:free</small></span><span class="rows__value">94/100</span></li>
         </ul>
       </div>
     </div>

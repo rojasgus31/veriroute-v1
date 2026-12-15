@@ -68,8 +68,8 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             base_path: "/v1beta/openai",
             trust_score: 98,
             models: vec![SeedModelSpec {
-                model_slug: "gemini-2.5-flash",
-                upstream_model_id: "gemini-2.5-flash",
+                model_slug: "gemini-3.5-flash-lite",
+                upstream_model_id: "gemini-3.5-flash-lite",
                 price_micros_per_million: 0,
                 avg_latency_ms: 160,
                 supports_zero_retention: true,
@@ -93,8 +93,8 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
                     is_free_demo: true,
                 },
                 SeedModelSpec {
-                    model_slug: "qwen-qwq-32b",
-                    upstream_model_id: "qwen-qwq-32b",
+                    model_slug: "llama-3.3-70b-versatile",
+                    upstream_model_id: "llama-3.3-70b-versatile",
                     price_micros_per_million: 0,
                     avg_latency_ms: 110,
                     supports_zero_retention: true,
@@ -111,24 +111,24 @@ pub fn free_demo_catalog() -> Vec<SeedProviderSpec> {
             trust_score: 94,
             models: vec![
                 SeedModelSpec {
-                    model_slug: "deepseek-r1",
-                    upstream_model_id: "deepseek/deepseek-r1:free",
+                    model_slug: "glm-5.3-free",
+                    upstream_model_id: "z-ai/glm-5.3:free",
                     price_micros_per_million: 0,
                     avg_latency_ms: 420,
                     supports_zero_retention: true,
                     is_free_demo: true,
                 },
                 SeedModelSpec {
-                    model_slug: "llama-3.3-70b",
-                    upstream_model_id: "meta-llama/llama-3.3-70b-instruct:free",
+                    model_slug: "gemma-4-31b-free",
+                    upstream_model_id: "google/gemma-4-31b-it:free",
                     price_micros_per_million: 0,
                     avg_latency_ms: 310,
                     supports_zero_retention: true,
                     is_free_demo: true,
                 },
                 SeedModelSpec {
-                    model_slug: "qwen-2.5-coder-32b",
-                    upstream_model_id: "qwen/qwen-2.5-coder-32b-instruct:free",
+                    model_slug: "nemotron-3.5-lightning-free",
+                    upstream_model_id: "nvidia/nemotron-3.5-lightning:free",
                     price_micros_per_million: 0,
                     avg_latency_ms: 290,
                     supports_zero_retention: true,
@@ -290,4 +290,31 @@ pub fn seed_database(db: &Database, cfg: &BrandConfig) -> Result<usize, Provider
     }
 
     Ok(inserted_models)
+}
+
+/// Upstream ids of seeded models that providers have retired. Removed from
+/// existing databases so `seed_database` reruns and old installs stop offering
+/// models that answer 404.
+pub const RETIRED_SEED_UPSTREAM_IDS: &[&str] = &[
+    "deepseek/deepseek-r1:free",
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "qwen/qwen-2.5-coder-32b-instruct:free",
+    "qwen-qwq-32b",
+    "gemini-2.5-flash",
+];
+
+/// Deletes retired model rows of seeded providers, skipping rows a marketplace
+/// listing references. Models users added that are not on the list stay.
+pub fn retire_stale_seed_models(db: &Database) -> Result<usize, ProviderError> {
+    let mut removed = 0usize;
+    for upstream in RETIRED_SEED_UPSTREAM_IDS {
+        removed += db.connection().execute(
+            "DELETE FROM provider_models
+             WHERE upstream_model_id = ?1
+               AND provider_id IN (SELECT id FROM providers WHERE is_seeded != 0)
+               AND id NOT IN (SELECT model_id FROM marketplace_listings)",
+            params![upstream],
+        )?;
+    }
+    Ok(removed)
 }

@@ -197,7 +197,7 @@ fn check_status(preset: &ProviderPreset, status: StatusCode) -> Result<(), Conne
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct DiscoverRequest {
     provider: String,
     api_key: String,
@@ -225,7 +225,7 @@ pub(crate) async fn discover(
     })))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct ConnectRequest {
     provider: String,
     api_key: String,

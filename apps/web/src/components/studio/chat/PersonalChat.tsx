@@ -25,12 +25,13 @@ const TONE = { good: "secondary", warn: "outline", muted: "outline" } as const;
  * restrict routing and only offers models with a listed zero-retention route.
  */
 export function PersonalChat({
-  wallet, onManage, onConnection, source,
+  wallet, onManage, onConnection, source, onUseGateway,
 }: {
   wallet: string | null;
   onManage: () => void;
   onConnection: (count: number | null) => void;
   source?: React.ReactNode;
+  onUseGateway?: () => void;
 }) {
   const [key, setKey] = useState("");
   const [models, setModels] = useState<OpenRouterModel[] | null>(null);
@@ -181,8 +182,13 @@ export function PersonalChat({
 
   const empty = !key && !loading ? (
     <EmptyState icon={KeyRoundIcon} title="Connect OpenRouter"
-      action={<Button className={TAP} onClick={onManage}>Connect OpenRouter</Button>}>
-      Add your OpenRouter key once. It is saved encrypted in this browser and reused next time.
+      action={(
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button className={TAP} onClick={onManage}>Connect OpenRouter</Button>
+          {onUseGateway && <Button variant="outline" className={TAP} onClick={onUseGateway}>Use Gateway chat</Button>}
+        </div>
+      )}>
+      This chat uses an OpenRouter key kept only in this browser, separate from Provider keys. Models you add under Providers → Add (with your API key) appear in the Gateway source of Chat.
     </EmptyState>
   ) : (
     <EmptyState icon={MessageSquareIcon} title="Ask anything">

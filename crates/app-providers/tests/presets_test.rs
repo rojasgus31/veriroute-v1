@@ -160,3 +160,75 @@ fn add_models_rejects_empty_and_overlong_slug_and_writes_nothing() {
     );
     assert_eq!(count_models(&db, "seed_groq_free"), before);
 }
+
+#[test]
+fn retire_stale_seed_models_removes_retired_and_is_idempotent() {
+    use app_providers::{retire_stale_seed_models, RETIRED_SEED_UPSTREAM_IDS};
+    let db = seeded_db();
+    let ids = |db: &Database| -> Vec<String> {
+        let mut st = db
+            .connection()
+            .prepare("SELECT upstream_model_id FROM provider_models")
+            .unwrap();
+        st.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    // fresh seed has no retired ids and has the new ones
+    let fresh = ids(&db);
+    for r in RETIRED_SEED_UPSTREAM_IDS {
+        assert!(!fresh.iter().any(|i| i == r), "seed still lists {r}");
+    }
+    for n in [
+        "z-ai/glm-5.3:free",
+        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-3.5-lightning:free",
+    ] {
+        assert!(fresh.iter().any(|i| i == n), "missing {n}");
+    }
+    // old database rows get removed; a referenced one and a user model stay
+    for (pid, slug, up) in [
+        (
+            "seed_openrouter_free",
+            "deepseek-r1",
+            "deepseek/deepseek-r1:free",
+        ),
+        (
+            "seed_openrouter_free",
+            "llama-3.3-70b",
+            "meta-llama/llama-3.3-70b-instruct:free",
+        ),
+        (
+            "seed_openrouter_free",
+            "qwen-2.5-coder-32b",
+            "qwen/qwen-2.5-coder-32b-instruct:free",
+        ),
+        ("seed_groq_free", "qwen-qwq-32b", "qwen-qwq-32b"),
+        ("seed_gemini_free", "gemini-2.5-flash", "gemini-2.5-flash"),
+    ] {
+        db.connection()
+            .execute(
+                "INSERT INTO provider_models (id, provider_id, model_slug, upstream_model_id,
+                 price_micros_per_million, avg_latency_ms, supports_zero_retention, is_free_demo)
+                 VALUES (?1, ?2, ?3, ?4, 0, 100, 1, 1)",
+                rusqlite::params![format!("{pid}:{slug}"), pid, slug, up],
+            )
+            .unwrap();
+    }
+    add_models_to_provider(&db, "seed_openrouter_free", &[listing("my-own")]).unwrap();
+    db.connection()
+        .execute(
+            "INSERT INTO marketplace_listings (model_id, price_basis, enabled)
+             VALUES ('seed_groq_free:qwen-qwq-32b', 'provider_declared_free', 0)",
+            [],
+        )
+        .unwrap();
+    assert_eq!(retire_stale_seed_models(&db).unwrap(), 4);
+    assert_eq!(retire_stale_seed_models(&db).unwrap(), 0);
+    let after = ids(&db);
+    assert!(after.iter().any(|i| i == "my-own"));
+    assert!(after.iter().any(|i| i == "qwen-qwq-32b")); // listed, skipped
+    assert!(!after.iter().any(|i| i == "deepseek/deepseek-r1:free"));
+    assert!(!after.iter().any(|i| i == "gemini-2.5-flash"));
+}

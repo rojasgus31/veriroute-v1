@@ -4,7 +4,7 @@ use std::sync::Arc;
 use app_config::get_brand_config;
 use app_db::Database;
 use app_gateway::{build_router, AppState};
-use app_providers::{free_demo_catalog, seed_database};
+use app_providers::{free_demo_catalog, retire_stale_seed_models, seed_database};
 use rusqlite::params;
 use tokio::net::TcpListener;
 
@@ -14,6 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "sunroute.db".to_string());
     let db = Database::open(&db_path)?;
     seed_database(&db, &brand)?;
+    retire_stale_seed_models(&db)?;
 
     if brand.free_tier_demo_mode {
         for spec in free_demo_catalog() {

@@ -140,7 +140,9 @@ fn check_host_safety(host: &str) -> Result<bool, ProviderError> {
     if host.ends_with(".local")
         || host.ends_with(".internal")
         || host == "metadata"
-        || !host.contains('.') && host.parse::<Ipv4Addr>().is_err() && host.parse::<Ipv6Addr>().is_err()
+        || !host.contains('.')
+            && host.parse::<Ipv4Addr>().is_err()
+            && host.parse::<Ipv6Addr>().is_err()
     {
         return Err(ProviderError::SsrfBlocked(format!(
             "internal or unqualified hostname blocked: {host}"

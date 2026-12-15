@@ -276,9 +276,9 @@ export function Studio() {
         ) : (
           <ReceiptWalletContext.Provider value={s.wallet}>
             {chatSource === "openrouter" ? (
-              <PersonalChat wallet={s.wallet} source={sourceControl} onManage={() => { setProvidersTab("add"); go("providers"); }} onConnection={updateOpenRouter} />
+              <PersonalChat wallet={s.wallet} source={sourceControl} onManage={() => { setProvidersTab("add"); go("providers"); }} onConnection={updateOpenRouter} onUseGateway={() => setChatSource("gateway")} />
             ) : (
-              <MarketplaceChat wallet={s.wallet} source={sourceControl} />
+              <MarketplaceChat wallet={s.wallet} source={sourceControl} onList={() => { setProvidersTab("marketplace"); go("providers"); }} />
             )}
           </ReceiptWalletContext.Provider>
         ))}

@@ -47,9 +47,9 @@ pub struct RegisterProviderInput {
 fn validate_solana_address_shape(addr: &str) -> Result<(), ProviderError> {
     let trimmed = addr.trim();
     let valid_len = (32..=44).contains(&trimmed.len());
-    let valid_base58 = trimmed
-        .chars()
-        .all(|c| matches!(c, '1'..='9' | 'A'..='H' | 'J'..='N' | 'P'..='Z' | 'a'..='k' | 'm'..='z'));
+    let valid_base58 = trimmed.chars().all(
+        |c| matches!(c, '1'..='9' | 'A'..='H' | 'J'..='N' | 'P'..='Z' | 'a'..='k' | 'm'..='z'),
+    );
     if !valid_len || !valid_base58 {
         return Err(ProviderError::Validation(format!(
             "invalid Solana base58 wallet address: {trimmed}"

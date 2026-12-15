@@ -99,7 +99,7 @@ export function Marketplace({ onTry }: { onTry?: () => void } = {}) {
                 </tr>
               ))}
               {listings.length === 0 && <tr><td colSpan={4} className="border-t border-border p-4 text-muted-foreground">
-                {loading ? "Loading listings…" : "No eligible free listings yet"}
+                {loading ? "Loading listings…" : "No free endpoints are listed yet. The marketplace shows free endpoints that other operators list; models you add with your own API key stay private to this gateway."}
               </td></tr>}
             </tbody>
           </table>

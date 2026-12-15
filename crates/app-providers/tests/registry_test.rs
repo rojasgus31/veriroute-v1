@@ -120,8 +120,8 @@ fn seeds_zero_cost_demo_catalog_and_onboards_external_provider_into_sqlite() {
     assert!(inserted_models >= 6, "expected at least 6 seeded free demo model routes");
     assert_eq!(seed_database(&db, &cfg).unwrap(), 0);
 
-    let route = select_best_route_from_db(&db, "deepseek-r1", true)
-        .expect("seeded deepseek-r1 route should resolve");
+    let route = select_best_route_from_db(&db, "glm-5.3-free", true)
+        .expect("seeded glm-5.3-free route should resolve");
     assert_eq!(route.price_micros_per_million, 0);
     assert!(!route.canary_breached);
 

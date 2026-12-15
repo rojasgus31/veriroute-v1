@@ -27,7 +27,7 @@ const basisLabel = (l: Listing) => (l.price_basis === "verified_free" ? "Indepen
  * Chat with a free marketplace listing, in the same conversation layout as gateway chat. A free
  * session opens on the first send. Each reply carries a signed receipt about the request.
  */
-export function MarketplaceChat({ wallet, source }: { wallet: string | null; source?: React.ReactNode }) {
+export function MarketplaceChat({ wallet, source, onList }: { wallet: string | null; source?: React.ReactNode; onList?: () => void }) {
   const [listings, setListings] = useState<Listing[] | null>(null);
   const [selection, setSelection] = useState("");
   const [loading, setLoading] = useState(true);
@@ -153,9 +153,16 @@ export function MarketplaceChat({ wallet, source }: { wallet: string | null; sou
       canSend={!!selected && !loading}
       onSend={(text) => void send(text)}
       empty={
-        <EmptyState icon={MessageSquareIcon} title="Ask anything">
-          Free listings only. Each reply comes with a signed receipt you can verify or anchor on devnet.
-        </EmptyState>
+        !loading && listings !== null && listings.length === 0 ? (
+          <EmptyState icon={MessageSquareIcon} title="No free endpoints yet"
+            action={onList && <Button onClick={onList}>List an endpoint you operate</Button>}>
+            No free endpoints are listed yet. The marketplace shows free endpoints that other operators list; models you add with your own API key stay private to this gateway.
+          </EmptyState>
+        ) : (
+          <EmptyState icon={MessageSquareIcon} title="Ask anything">
+            Free listings only. Each reply comes with a signed receipt you can verify or anchor on devnet.
+          </EmptyState>
+        )
       }
       booting={loading}
       maxBytes={16_000}

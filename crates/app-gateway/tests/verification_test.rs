@@ -404,7 +404,7 @@ async fn sandbox_node_works_zero_keys_and_unauthenticated_external_probe_preserv
             .body(Body::from(
                 serde_json::to_vec(&serde_json::json!({
                     "provider_id": "seed_gemini_free",
-                    "model_slug": "gemini-2.5-flash"
+                    "model_slug": "gemini-3.5-flash-lite"
                 }))
                 .unwrap(),
             ))
