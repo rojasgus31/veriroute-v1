@@ -371,6 +371,182 @@ pub fn build_usdc_topup_wire_tx(
     })
 }
 
+/// Rent-exempt minimum for a 165-byte SPL token account, shown in previews.
+pub const TOKEN_ACCOUNT_RENT_LAMPORTS: u64 = 2_039_280;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreparedWalletTx {
+    pub transaction_base64: String,
+    pub message_base58: String,
+    pub payer_wallet: String,
+    pub recent_blockhash: String,
+}
+
+fn account(pubkey: [u8; 32], is_signer: bool, is_writable: bool) -> AccountMetaSpec {
+    AccountMetaSpec {
+        pubkey,
+        is_signer,
+        is_writable,
+    }
+}
+
+fn finish_wallet_tx(
+    payer_wallet: &str,
+    payer_pk: [u8; 32],
+    blockhash: [u8; 32],
+    recent_blockhash: &str,
+    instructions: &[InstructionSpec],
+) -> PreparedWalletTx {
+    let (wire_tx, message) = compile_legacy_transaction(payer_pk, blockhash, instructions);
+    PreparedWalletTx {
+        transaction_base64: BASE64_STD.encode(&wire_tx),
+        message_base58: bs58::encode(&message).into_string(),
+        payer_wallet: payer_wallet.trim().to_string(),
+        recent_blockhash: recent_blockhash.trim().to_string(),
+    }
+}
+
+/// SPL Associated Token Account Program `CreateIdempotent` (discriminator 1).
+fn create_idempotent_ata_ix(
+    funder: [u8; 32],
+    ata: [u8; 32],
+    owner: [u8; 32],
+    mint: [u8; 32],
+) -> Result<InstructionSpec, SolanaError> {
+    Ok(InstructionSpec {
+        program_id: decode_pubkey_32(ASSOCIATED_TOKEN_PROGRAM_ID, "ATA program")?,
+        accounts: vec![
+            account(funder, true, true),
+            account(ata, false, true),
+            account(owner, false, false),
+            account(mint, false, false),
+            account(
+                decode_pubkey_32(SYSTEM_PROGRAM_ID, "System program")?,
+                false,
+                false,
+            ),
+            account(
+                decode_pubkey_32(SPL_TOKEN_PROGRAM_ID, "SPL Token program")?,
+                false,
+                false,
+            ),
+        ],
+        data: vec![1u8],
+    })
+}
+
+/// Unsigned System program transfer of `lamports` from `payer` to `to`.
+pub fn build_sol_transfer_wire_tx(
+    payer: &str,
+    to: &str,
+    lamports: u64,
+    recent_blockhash: &str,
+) -> Result<PreparedWalletTx, SolanaError> {
+    if lamports == 0 {
+        return Err(SolanaError::InvalidInstruction(
+            "transfer lamports must be greater than zero".to_string(),
+        ));
+    }
+    let payer_pk = decode_pubkey_32(payer, "payer wallet")?;
+    let to_pk = decode_pubkey_32(to, "recipient wallet")?;
+    let blockhash = decode_pubkey_32(recent_blockhash, "recent blockhash")?;
+    let sys_pk = decode_pubkey_32(SYSTEM_PROGRAM_ID, "System program")?;
+
+    // System program Transfer: instruction index 2 (u32 LE), then lamports (u64 LE).
+    let mut data = Vec::with_capacity(12);
+    data.extend_from_slice(&2u32.to_le_bytes());
+    data.extend_from_slice(&lamports.to_le_bytes());
+    let instructions = vec![InstructionSpec {
+        program_id: sys_pk,
+        accounts: vec![account(payer_pk, true, true), account(to_pk, false, true)],
+        data,
+    }];
+    Ok(finish_wallet_tx(
+        payer,
+        payer_pk,
+        blockhash,
+        recent_blockhash,
+        &instructions,
+    ))
+}
+
+/// Unsigned devnet USDC transfer: idempotently creates the recipient's token account (paid by
+/// the payer), then `TransferChecked` with 6 decimals from the payer's token account.
+pub fn build_usdc_transfer_wire_tx(
+    payer: &str,
+    recipient_wallet: &str,
+    mint: &str,
+    micros: u64,
+    recent_blockhash: &str,
+) -> Result<PreparedWalletTx, SolanaError> {
+    if micros == 0 {
+        return Err(SolanaError::InvalidInstruction(
+            "transfer amount must be greater than zero".to_string(),
+        ));
+    }
+    let payer_pk = decode_pubkey_32(payer, "payer wallet")?;
+    let recipient_pk = decode_pubkey_32(recipient_wallet, "recipient wallet")?;
+    let mint_pk = decode_pubkey_32(mint, "token mint")?;
+    let blockhash = decode_pubkey_32(recent_blockhash, "recent blockhash")?;
+    let token_prog_pk = decode_pubkey_32(SPL_TOKEN_PROGRAM_ID, "SPL Token program")?;
+
+    let (payer_ata, _) = derive_associated_token_address(payer, mint, SPL_TOKEN_PROGRAM_ID)?;
+    let (recipient_ata, _) =
+        derive_associated_token_address(recipient_wallet, mint, SPL_TOKEN_PROGRAM_ID)?;
+    let payer_ata_pk = decode_pubkey_32(&payer_ata, "payer token account")?;
+    let recipient_ata_pk = decode_pubkey_32(&recipient_ata, "recipient token account")?;
+
+    // SPL Token TransferChecked: discriminator 12, u64 LE amount, u8 decimals (6).
+    let mut data = Vec::with_capacity(10);
+    data.push(12u8);
+    data.extend_from_slice(&micros.to_le_bytes());
+    data.push(6u8);
+
+    let instructions = vec![
+        create_idempotent_ata_ix(payer_pk, recipient_ata_pk, recipient_pk, mint_pk)?,
+        InstructionSpec {
+            program_id: token_prog_pk,
+            accounts: vec![
+                account(payer_ata_pk, false, true),
+                account(mint_pk, false, false),
+                account(recipient_ata_pk, false, true),
+                account(payer_pk, true, true),
+            ],
+            data,
+        },
+    ];
+    Ok(finish_wallet_tx(
+        payer,
+        payer_pk,
+        blockhash,
+        recent_blockhash,
+        &instructions,
+    ))
+}
+
+/// Unsigned idempotent creation of the owner's own associated token account; the owner pays.
+pub fn build_create_token_account_wire_tx(
+    owner: &str,
+    mint: &str,
+    recent_blockhash: &str,
+) -> Result<PreparedWalletTx, SolanaError> {
+    let owner_pk = decode_pubkey_32(owner, "owner wallet")?;
+    let mint_pk = decode_pubkey_32(mint, "token mint")?;
+    let blockhash = decode_pubkey_32(recent_blockhash, "recent blockhash")?;
+    let (ata, _) = derive_associated_token_address(owner, mint, SPL_TOKEN_PROGRAM_ID)?;
+    let ata_pk = decode_pubkey_32(&ata, "token account")?;
+    let instructions = vec![create_idempotent_ata_ix(
+        owner_pk, ata_pk, owner_pk, mint_pk,
+    )?];
+    Ok(finish_wallet_tx(
+        owner,
+        owner_pk,
+        blockhash,
+        recent_blockhash,
+        &instructions,
+    ))
+}
+
 #[cfg(test)]
 mod memo_tests {
     use super::*;

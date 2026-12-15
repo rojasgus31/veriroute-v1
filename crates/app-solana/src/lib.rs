@@ -34,9 +34,11 @@ pub use settlement::{
 };
 pub use signer::{verify_ed25519_signature, AuthoritySigner, LocalKeypairSigner};
 pub use tx_builder::{
-    anchor_memo_text, build_memo_wire_tx, build_usdc_topup_wire_tx, decode_pubkey_32,
-    derive_associated_token_address, find_program_address, PreparedMemoTx, PreparedUsdcTopupTx,
-    ASSOCIATED_TOKEN_PROGRAM_ID, MEMO_PROGRAM_ID,
+    anchor_memo_text, build_create_token_account_wire_tx, build_memo_wire_tx,
+    build_sol_transfer_wire_tx, build_usdc_topup_wire_tx, build_usdc_transfer_wire_tx,
+    decode_pubkey_32, derive_associated_token_address, find_program_address, PreparedMemoTx,
+    PreparedUsdcTopupTx, PreparedWalletTx, ASSOCIATED_TOKEN_PROGRAM_ID, MEMO_PROGRAM_ID,
+    TOKEN_ACCOUNT_RENT_LAMPORTS,
 };
 
 #[derive(Debug, Error)]
