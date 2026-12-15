@@ -763,6 +763,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .options(action_options_handler),
         )
         .route("/v1/models", get(list_models_handler))
+        .route("/v1/studio/openrouter/models", get(crate::openrouter::models))
+        .route("/v1/studio/openrouter/chat", post(crate::openrouter::chat))
         .route("/v1/marketplace/models", get(marketplace_models_handler))
         .route("/v1/marketplace/providers/:id/evidence", get(marketplace::provider_evidence))
         .route("/v1/marketplace/providers/:id/checks", post(marketplace::run_check))

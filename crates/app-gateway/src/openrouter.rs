@@ -1,0 +1,316 @@
+//! A personal, key-backed OpenRouter connection, separate from the free marketplace.
+
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use axum::{
+    extract::State,
+    http::{header, HeaderMap, StatusCode},
+    Json,
+};
+use bytes::BytesMut;
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::{proxy::extract_bearer_token, AppState, GatewayError};
+
+const BASE: &str = "https://openrouter.ai/api/v1";
+const RESPONSE_LIMIT: usize = 8 * 1024 * 1024;
+
+static CLIENT: LazyLock<Result<reqwest::Client, reqwest::Error>> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+});
+
+#[derive(Serialize)]
+struct CatalogModel {
+    id: String,
+    name: String,
+    input_per_million: Option<f64>,
+    output_per_million: Option<f64>,
+    status: &'static str,
+}
+
+fn zero_price(value: &str) -> bool {
+    let Some((whole, fraction)) = value.split_once('.') else {
+        return !value.is_empty() && value.bytes().all(|digit| digit == b'0');
+    };
+    !whole.is_empty()
+        && !fraction.is_empty()
+        && whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|digit| digit == b'0')
+}
+
+fn unit_price(value: &Value) -> Option<f64> {
+    let raw = value.as_str()?;
+    let price = raw.parse::<f64>().ok()?;
+    (price.is_finite() && (price > 0.0 || zero_price(raw))).then_some(price)
+}
+
+fn catalog(payload: &Value) -> Option<Vec<CatalogModel>> {
+    let data = payload.get("data")?.as_array()?;
+    let mut models: Vec<_> = data
+        .iter()
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            if id.is_empty()
+                || id.len() > 200
+                || id.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+            {
+                return None;
+            }
+            let architecture = &row["architecture"];
+            if ["input_modalities", "output_modalities"]
+                .iter()
+                .any(|field| {
+                    architecture[field]
+                        .as_array()
+                        .is_some_and(|modalities| !modalities.iter().any(|m| m == "text"))
+                })
+            {
+                return None;
+            }
+            let prices = &row["pricing"];
+            let input = unit_price(&prices["prompt"]);
+            let output = unit_price(&prices["completion"]);
+            let mut paid = false;
+            let mut unknown = input.is_none() || output.is_none();
+            if let Some(fields) = prices.as_object() {
+                for (name, value) in fields {
+                    match name.as_str() {
+                        "discount" => unknown |= value.as_f64() != Some(0.0),
+                        "overrides" => unknown |= !value.as_array().is_some_and(Vec::is_empty),
+                        _ => match unit_price(value) {
+                            Some(price) => paid |= price > 0.0,
+                            None => unknown = true,
+                        },
+                    }
+                }
+            }
+            // Recognized catalog variants supply the free-tier promise even when optional fees are omitted.
+            let documented_free = id.ends_with(":free") || id == "openrouter/free";
+            let status = if paid {
+                "paid"
+            } else if unknown || !documented_free {
+                "unknown"
+            } else if id == "scaledown/toolcall:free" {
+                "unsupported"
+            } else {
+                "free"
+            };
+            Some(CatalogModel {
+                id: id.to_owned(),
+                name: row["name"].as_str().unwrap_or(id).to_owned(),
+                input_per_million: input
+                    .map(|price| price * 1_000_000.0)
+                    .filter(|price| price.is_finite()),
+                output_per_million: output
+                    .map(|price| price * 1_000_000.0)
+                    .filter(|price| price.is_finite()),
+                status,
+            })
+        })
+        .collect();
+    models.sort_by(|a, b| {
+        (a.status != "free", a.name.as_str()).cmp(&(b.status != "free", b.name.as_str()))
+    });
+    Some(models)
+}
+
+fn chat_payload(model: &str, prompt: &str) -> Value {
+    json!({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 2048,
+        "stream": false,
+        "provider": {
+            "allow_fallbacks": false,
+            "max_price": {"prompt": "0", "completion": "0", "request": "0", "image": "0", "audio": "0"},
+        },
+        "plugins": [
+            {"id": "web", "enabled": false},
+            {"id": "file-parser", "enabled": false},
+            {"id": "response-healing", "enabled": false},
+            {"id": "context-compression", "enabled": false},
+        ],
+    })
+}
+
+fn openrouter_key(headers: &HeaderMap) -> Result<String, GatewayError> {
+    let key = extract_bearer_token(headers)?;
+    if !key.starts_with("sk-or-") || key.len() > 128 || key.chars().any(char::is_whitespace) {
+        return Err(GatewayError::InvalidRequest(
+            "Enter an OpenRouter API key starting with sk-or-".into(),
+        ));
+    }
+    Ok(key)
+}
+
+async fn openrouter_json(key: &str, payload: Option<&Value>) -> Result<Value, GatewayError> {
+    let invalid =
+        || GatewayError::UpstreamFailure("OpenRouter returned an incomplete response".into());
+    let unavailable = || GatewayError::UpstreamFailure("Could not reach OpenRouter".into());
+    let client = CLIENT.as_ref().map_err(|_| unavailable())?;
+    let request = match payload {
+        Some(body) => client.post(format!("{BASE}/chat/completions")).json(body),
+        None => client.get(format!("{BASE}/models/user")).query(&[
+            ("input_modalities", "text"),
+            ("output_modalities", "text"),
+            ("endpoints", "/api/v1/chat/completions"),
+        ]),
+    };
+    let response = request
+        .bearer_auth(key)
+        .send()
+        .await
+        .map_err(|_| unavailable())?;
+    match response.status() {
+        status if status.is_success() => {}
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            return Err(GatewayError::Unauthorized(
+                "OpenRouter rejected this API key or account permissions".into(),
+            ));
+        }
+        StatusCode::TOO_MANY_REQUESTS => {
+            return Err(GatewayError::RateLimited("OpenRouter is rate-limiting the request. Try again shortly or choose another free model."));
+        }
+        status => {
+            return Err(GatewayError::UpstreamFailure(format!(
+                "OpenRouter returned HTTP {}",
+                status.as_u16()
+            )))
+        }
+    }
+    let mut chunks = response.bytes_stream();
+    let mut bytes = BytesMut::new();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|_| invalid())?;
+        if bytes.len() + chunk.len() > RESPONSE_LIMIT {
+            return Err(invalid());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| invalid())
+}
+
+async fn account_catalog(key: &str) -> Result<Vec<CatalogModel>, GatewayError> {
+    catalog(&openrouter_json(key, None).await?).ok_or_else(|| {
+        GatewayError::UpstreamFailure("OpenRouter did not return a model catalog".into())
+    })
+}
+
+pub(crate) async fn models(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<([(header::HeaderName, &'static str); 1], Json<Value>), GatewayError> {
+    let key = openrouter_key(&headers)?;
+    let _permit = state
+        .marketplace_slots
+        .try_acquire()
+        .map_err(|_| GatewayError::RateLimited("Too many connections; try again shortly"))?;
+    let models = account_catalog(&key).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"data": models})),
+    ))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Prompt {
+    model: String,
+    prompt: String,
+}
+
+pub(crate) async fn chat(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(input): Json<Prompt>,
+) -> Result<([(header::HeaderName, &'static str); 1], Json<Value>), GatewayError> {
+    let key = openrouter_key(&headers)?;
+    let prompt = input.prompt.trim();
+    if prompt.is_empty() || prompt.len() > 16_000 {
+        return Err(GatewayError::InvalidRequest(
+            "Enter a prompt up to 16,000 bytes".into(),
+        ));
+    }
+    let _permit = state
+        .marketplace_slots
+        .try_acquire()
+        .map_err(|_| GatewayError::RateLimited("Too many connections; try again shortly"))?;
+    let models = account_catalog(&key).await?;
+    if !models
+        .iter()
+        .any(|model| model.id == input.model && model.status == "free")
+    {
+        return Err(GatewayError::InvalidRequest(
+            "This model is not an available free chat model for your key".into(),
+        ));
+    }
+    let response = openrouter_json(&key, Some(&chat_payload(&input.model, prompt))).await?;
+    let text = response
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| {
+            GatewayError::UpstreamFailure("OpenRouter did not return a text reply".into())
+        })?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"text": text})),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_free_chat_models_can_be_selected() {
+        let rows = json!({"data": [
+            {"id":"maker/model:free","pricing":{"prompt":"0","completion":"0"}},
+            {"id":"maker/paid","pricing":{"prompt":"0.000001","completion":"0.000002"}},
+            {"id":"maker/ambiguous","pricing":{"prompt":"0","completion":"0"}},
+            {"id":"maker/missing:free","pricing":{"prompt":"0"}},
+            {"id":"maker/fee:free","pricing":{"prompt":"0","completion":"0","request":"0.1"}},
+            {"id":"openrouter/free","pricing":{"prompt":"0","completion":"0"}},
+            {"id":"maker/conditional:free","pricing":{"prompt":"0","completion":"0","overrides":[{}]}},
+        ]});
+        let models = catalog(&rows).unwrap();
+        let status = |id| models.iter().find(|model| model.id == id).unwrap().status;
+        assert_eq!(status("maker/model:free"), "free");
+        assert_eq!(status("openrouter/free"), "free");
+        assert_eq!(status("maker/paid"), "paid");
+        assert_eq!(status("maker/fee:free"), "paid");
+        assert_eq!(status("maker/ambiguous"), "unknown");
+        assert_eq!(status("maker/missing:free"), "unknown");
+        assert_eq!(status("maker/conditional:free"), "unknown");
+        assert_eq!(
+            models
+                .iter()
+                .find(|model| model.id == "maker/paid")
+                .unwrap()
+                .input_per_million,
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn inference_uses_one_model_with_zero_price_caps_and_no_paid_plugins() {
+        let request = chat_payload("maker/model:free", "Hello");
+        assert_eq!(request["model"], "maker/model:free");
+        assert!(request.get("models").is_none());
+        assert_eq!(request["provider"]["max_price"]["request"], "0");
+        assert_eq!(request["provider"]["max_price"]["prompt"], "0");
+        assert!(request["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "web" && p["enabled"] == false));
+    }
+}

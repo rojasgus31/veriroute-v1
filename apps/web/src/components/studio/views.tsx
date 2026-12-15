@@ -13,7 +13,7 @@ import { EmptyState, Field, PageHeader, PendingButton, Spinner, TAP } from "./pa
 import { RouteMap } from "./RouteMap";
 import { useWalletEnv, type Provider, type Studio } from "./useStudio";
 
-const OPENROUTER = "https://openrouter.ai/api/v1";
+import { OpenRouterConnection } from "./OpenRouterConnection";
 
 /* -------------------------------- Providers -------------------------------- */
 
@@ -72,7 +72,7 @@ function RowSkeletons() {
 function AddProvider({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) {
   const [f, setF] = useState({
     name: "", endpoint_url: "", payout_wallet: s.wallet ?? "",
-    model_slug: "", upstream_model_id: "", price: "0",
+    model_slug: "", upstream_model_id: "", price: "",
   });
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
@@ -85,7 +85,7 @@ function AddProvider({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) 
       const id = await s.registerProvider({
         name: f.name, endpoint_url: f.endpoint_url, payout_wallet: wallet,
         model_slug: f.model_slug, upstream_model_id: f.upstream_model_id || f.model_slug,
-        price_micros_per_million: Number(f.price),
+        price_micros_per_million: Math.round(Number(f.price) * 1_000_000),
       });
       if (!id) return;
       onKey({ provider_id: id, name: f.name, endpoint_url: f.endpoint_url.replace(/\/+$/, ""), trust_score: 85, canary_breached: false, is_seeded: false, ready: false });
@@ -102,9 +102,6 @@ function AddProvider({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) 
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="grid max-w-xl gap-4">
-          <Button type="button" variant="outline" className={cn(TAP, "justify-self-start")} onClick={() => setF({ ...f, name: f.name || "OpenRouter", endpoint_url: OPENROUTER })}>
-            Use OpenRouter preset
-          </Button>
           <Field id="n" label="Provider name"><Input id="n" required className="h-11 sm:h-9" value={f.name} onChange={set("name")} /></Field>
           <Field id="e" label="API base URL (HTTPS)"><Input id="e" required type="url" className="h-11 sm:h-9" value={f.endpoint_url} onChange={set("endpoint_url")} placeholder="https://api.openai.com/v1" /></Field>
           <Field id="w" label="Payout wallet (Solana)"><Input id="w" required value={wallet} onChange={set("payout_wallet")} className="h-11 font-mono sm:h-9" /></Field>
@@ -113,8 +110,8 @@ function AddProvider({ s, onKey }: { s: Studio; onKey: (p: Provider) => void }) 
             <Field id="u" label="Provider's exact model ID"><Input id="u" className="h-11 sm:h-9" value={f.upstream_model_id} onChange={set("upstream_model_id")} placeholder="google/gemma-4-26b-a4b-it:free" />
               <p className="m-0 text-xs text-muted-foreground">Copy it from the provider's model list. It is not the provider's name.</p></Field>
           </div>
-          <Field id="p" label="Price per million tokens" hint="In micro-USD. 0 means free.">
-            <Input id="p" type="number" min={0} required inputMode="numeric" className="h-11 tabular-nums sm:h-9" value={f.price} onChange={set("price")} />
+          <Field id="p" label="USD per million tokens" hint="Use the rate published by your provider. Enter 0 only if the model is free.">
+            <Input id="p" type="number" min={0} max={1_000_000} step={0.000001} required inputMode="decimal" className="h-11 tabular-nums sm:h-9" value={f.price} onChange={set("price")} />
           </Field>
           <Button type="submit" disabled={busy} className={cn(TAP, "justify-self-start")}>
             {busy && <Spinner />}
@@ -199,8 +196,14 @@ export function ProvidersView({ s, onKey }: { s: Studio; onKey: (p: Provider) =>
           )}
         </TabsContent>
 
-        <TabsContent value="add" className="pt-4">
-          <AddProvider s={s} onKey={(p) => { setTab("list"); onKey(p); }} />
+        <TabsContent value="add" className="grid gap-4 pt-4">
+          <OpenRouterConnection />
+          <details className="rounded-xl border border-border p-4">
+            <summary className="cursor-pointer text-sm font-medium">Advanced: register a custom endpoint</summary>
+            <div className="mt-4">
+              <AddProvider s={s} onKey={(p) => { setTab("list"); onKey(p); }} />
+            </div>
+          </details>
         </TabsContent>
 
         <TabsContent value="receipts" className="pt-4">
