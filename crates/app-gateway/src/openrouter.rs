@@ -176,7 +176,7 @@ fn upstream_status_error(status: StatusCode, request: OpenRouterRequest<'_>) -> 
             OpenRouterRequest::Chat(body) if body["provider"]["zdr"] == true =>
                 "OpenRouter found no free route for this model with your retention settings. SunRoute kept your retention requirement. Choose another eligible model or review your OpenRouter privacy settings.",
             OpenRouterRequest::Chat(_) =>
-                "OpenRouter found no eligible free route for this model and account. Choose another free model or refresh the list.",
+                "OpenRouter found no eligible free route for this model and account. Free models need “Enable free endpoints that may publish prompts” turned on in your OpenRouter privacy settings. Otherwise choose another free model or refresh the list.",
             _ => "OpenRouter’s model catalog is unavailable. Try refreshing the models.",
         }.into()),
         _ => GatewayError::UpstreamFailure(format!("OpenRouter returned HTTP {}", status.as_u16())),
@@ -204,12 +204,7 @@ async fn openrouter_json(
                 ("endpoints", "/api/v1/chat/completions"),
             ])
             .bearer_auth(key),
-        OpenRouterRequest::RetentionCatalog => client.get(format!("{BASE}/models")).query(&[
-            ("input_modalities", "text"),
-            ("output_modalities", "text"),
-            ("endpoints", "/api/v1/chat/completions"),
-            ("zdr", "true"),
-        ]),
+        OpenRouterRequest::RetentionCatalog => client.get(format!("{BASE}/endpoints/zdr")),
     };
     let response = request.send().await.map_err(|_| unavailable())?;
     if !response.status().is_success() {
@@ -236,7 +231,18 @@ fn restrict_to_retention_routes(
             "OpenRouter did not return a retention-routing catalog".into(),
         )
     })?;
-    let ids: HashSet<_> = rows.iter().filter_map(|row| row["id"].as_str()).collect();
+    // `/models?zdr=true` matches a model when ANY endpoint is zero-retention, which includes
+    // paid endpoints of a model whose free endpoint retains prompts. Only a zero-priced
+    // zero-retention endpoint of this exact model ID makes a free route.
+    let ids: HashSet<_> = rows
+        .iter()
+        .filter(|row| {
+            ["prompt", "completion"]
+                .iter()
+                .all(|field| row["pricing"][field].as_str().is_some_and(zero_price))
+        })
+        .filter_map(|row| row["model_id"].as_str())
+        .collect();
     for model in models {
         if model.status == "free" && !ids.contains(model.id.as_str()) {
             model.status = "retention_unavailable";
@@ -446,7 +452,12 @@ mod tests {
         let mut models = catalog(&rows).unwrap();
         restrict_to_retention_routes(
             &mut models,
-            &json!({"data":[{"id":"test/with-route:free"}]}),
+            // The no-route model's paid sibling endpoint is zero-retention; its free endpoint is not.
+            &json!({"data":[
+                {"model_id":"test/with-route:free","pricing":{"prompt":"0","completion":"0"}},
+                {"model_id":"test/no-route:free","pricing":{"prompt":"0.000001","completion":"0.000002"}},
+                {"model_id":"test/no-route","pricing":{"prompt":"0","completion":"0"}},
+            ]}),
         )
         .unwrap();
         assert_eq!(

@@ -151,10 +151,11 @@ function Receipt({ s, a }: { s: Studio; a: Studio["audits"][number] }) {
   );
 }
 
-export function ProvidersView({ s, onKey, onOpenRouter, openRouterSaved, openRouterModels }: {
+export function ProvidersView({ s, onKey, onOpenRouter, onOpenChat, openRouterSaved, openRouterModels }: {
   s: Studio;
   onKey: (p: Provider) => void;
   onOpenRouter: () => void;
+  onOpenChat: () => void;
   openRouterSaved: boolean;
   openRouterModels: number | null;
 }) {
@@ -178,7 +179,9 @@ export function ProvidersView({ s, onKey, onOpenRouter, openRouterSaved, openRou
                 ? "Reconnect to load models" : `${openRouterModels} free chat models available`}</CardDescription>
             </CardHeader>
             <CardContent>
-              <Button variant="outline" onClick={onOpenRouter}>{openRouterModels === null ? "Reconnect OpenRouter" : "Open chat and privacy details"}</Button>
+              <Button variant="outline" onClick={openRouterModels === null ? onOpenRouter : onOpenChat}>
+                {openRouterModels === null ? "Manage connection" : "Open Chat"}
+              </Button>
             </CardContent>
           </Card>}
           {s.booting ? (

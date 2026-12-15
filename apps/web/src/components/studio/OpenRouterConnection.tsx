@@ -68,11 +68,13 @@ async function fetchModels(key: string, retention: boolean) {
   return result.data;
 }
 
-export function OpenRouterConnection({ saved, onConnection, onForget, onProviders }: {
+export function OpenRouterConnection({ mode, saved, onConnection, onForget, onChat, onManage }: {
+  mode: "setup" | "chat";
   saved: boolean;
   onConnection: (count: number | null) => void;
   onForget: () => void;
-  onProviders: () => void;
+  onChat: () => void;
+  onManage: () => void;
 }) {
   const [key, setKey] = useState("");
   const [models, setModels] = useState<Model[] | null>(null);
@@ -181,11 +183,13 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Connect OpenRouter</CardTitle>
-        <CardDescription>Find models and prices for your account. A successful connection adds OpenRouter to Your providers.</CardDescription>
+        <CardTitle>{mode === "setup" ? "Connect OpenRouter" : "Chat"}</CardTitle>
+        <CardDescription>{mode === "setup"
+          ? "Connect your account here, then choose a model and send prompts in Chat."
+          : "Choose one of the free models available to your OpenRouter connection."}</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-5">
-        <form onSubmit={(event) => {
+        {mode === "setup" && <form onSubmit={(event) => {
           event.preventDefault();
           void updateModels(zdrRequested, true);
         }} className="grid gap-3">
@@ -206,11 +210,19 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
               {busy === "catalog" ? "Finding models…" : models ? "Refresh models" : "Find models"}
             </Button>
             {(key || saved) && <Button type="button" variant="outline" disabled={!!busy} onClick={() => void disconnect()}>Disconnect</Button>}
-            {models && <Button type="button" variant="ghost" onClick={onProviders}>Your providers</Button>}
+            {models && <Button type="button" variant="ghost" onClick={onChat}>Open Chat</Button>}
           </div>
           <p className="m-0 text-xs text-muted-foreground">The key is saved encrypted in this browser. SunRoute restores the connection and refreshes models when you return. Disconnect removes the saved key.</p>
-        </form>
-        <section aria-labelledby="openrouter-privacy" className="grid gap-2 rounded-lg border border-border p-4 text-sm">
+        </form>}
+        {mode === "chat" && <>
+          <div className="flex flex-wrap gap-2">
+            {key && <Button variant="outline" disabled={!!busy} onClick={() => void updateModels(zdrRequested, false)}>Refresh models</Button>}
+            <Button variant="ghost" onClick={onManage}>Manage connection</Button>
+          </div>
+          {!models && <p role="status" className="m-0 text-sm text-muted-foreground">
+            {busy === "catalog" ? "Loading your OpenRouter models…" : "No models loaded. Refresh the list or check your connection."}
+          </p>}
+          <section aria-labelledby="openrouter-privacy" className="grid gap-2 rounded-lg border border-border p-4 text-sm">
           <h2 id="openrouter-privacy" className="m-0 font-medium">Prompt privacy</h2>
           <p className="m-0 text-muted-foreground">SunRoute forwards these prompts to OpenRouter and doesn’t save them to its database. OpenRouter and the serving provider apply their own policies. This connection has no independent retention audit.</p>
           <label className="flex items-start gap-2">
@@ -258,7 +270,6 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
             {busy === "chat" ? "Waiting for OpenRouter…" : "Send free request"}
           </Button>
         </form>}
-        {error && <p role="alert" className="m-0 text-sm text-destructive">{error}</p>}
         <div className="grid min-w-0 gap-4" aria-live="polite">
           {messages.map((message, index) => (
             <div key={index} className="grid gap-2 border-t border-border pt-4">
@@ -278,6 +289,8 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
             </div>
           ))}
         </div>
+        </>}
+        {error && <p role="alert" className="m-0 text-sm text-destructive">{error}</p>}
       </CardContent>
     </Card>
   );

@@ -124,6 +124,8 @@ export function Studio() {
   const [operatorToken, setOperatorTokenState] = useState("");
   const [openRouterSaved, setOpenRouterSaved] = useState(false);
   const [openRouterModels, setOpenRouterModels] = useState<number | null>(null);
+  const [gatewayChat, setGatewayChat] = useState(false);
+  const personalChat = view === "chat" && openRouterSaved && !gatewayChat;
 
   useEffect(() => {
     setOperatorTokenState(window.sessionStorage.getItem("vr_operator") ?? "");
@@ -146,6 +148,10 @@ export function Studio() {
     setView(v);
     setMenu(false);
     window.history.replaceState(null, "", `#${v}`);
+  };
+  const openPersonalChat = () => {
+    setGatewayChat(false);
+    go("chat");
   };
   const openKey = (p: Provider | null) => { setMenu(false); setKeyTarget(p); setKeyOpen(true); };
   const updateOpenRouter = useCallback((count: number | null) => {
@@ -177,7 +183,7 @@ export function Studio() {
   );
 
   const live = s.demoMode === false;
-  const status = view === "openrouter" ? (
+  const status = view === "openrouter" || personalChat ? (
     <div className="border-t border-border px-3 pt-4 text-xs text-muted-foreground">
       Personal connection · no wallet needed
     </div>
@@ -255,14 +261,21 @@ export function Studio() {
             </Button>
           </div>
         )}
-        {view === "chat" && <>
-          {openRouterSaved && <Button variant="outline" className="mb-4 self-start" onClick={() => go("openrouter")}>Chat with OpenRouter</Button>}
-          <ChatView s={s} onNeedKey={() => openKey(null)} goto={go} />
-        </>}
-        <div hidden={view !== "openrouter"} className="pb-8">
+        {view === "chat" && (openRouterSaved && (gatewayChat || s.models.length > 0) ? (
+          <div className="mb-4 flex flex-wrap gap-2" aria-label="Chat connection">
+            <Button variant={personalChat ? "secondary" : "outline"} aria-pressed={personalChat} onClick={() => setGatewayChat(false)}>OpenRouter models</Button>
+            <Button variant={gatewayChat ? "secondary" : "outline"} aria-pressed={gatewayChat} onClick={() => setGatewayChat(true)}>Gateway models</Button>
+          </div>
+        ) : !openRouterSaved ? (
+          <Button variant="outline" className="mb-4 self-start" onClick={() => go("openrouter")}>Connect OpenRouter</Button>
+        ) : null)}
+        {view === "chat" && !personalChat && <ChatView s={s} onNeedKey={() => openKey(null)} goto={go} />}
+        <div hidden={view !== "openrouter" && !personalChat} className="pb-8">
           <OpenRouterConnection
+            mode={personalChat ? "chat" : "setup"}
             saved={openRouterSaved}
-            onProviders={() => go("providers")}
+            onChat={openPersonalChat}
+            onManage={() => go("openrouter")}
             onConnection={updateOpenRouter}
             onForget={() => {
               window.localStorage.removeItem(OPENROUTER_ENTRY);
@@ -275,7 +288,8 @@ export function Studio() {
           <div className="pb-[max(2rem,env(safe-area-inset-bottom))]">
             {view === "marketplace" && <Marketplace />}
             {view === "providers" && <ProvidersView s={s} onKey={openKey}
-              onOpenRouter={() => go("openrouter")} openRouterSaved={openRouterSaved} openRouterModels={openRouterModels} />}
+              onOpenRouter={() => go("openrouter")} onOpenChat={openPersonalChat}
+              openRouterSaved={openRouterSaved} openRouterModels={openRouterModels} />}
             {view === "account" && <AccountView s={s} operatorToken={operatorToken} setOperatorToken={setOperatorToken} />}
           </div>
         )}
