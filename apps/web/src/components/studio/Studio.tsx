@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { KeyRoundIcon, MenuIcon, MessageSquareIcon, NetworkIcon, WalletIcon, XIcon, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -148,6 +148,13 @@ export function Studio() {
     window.history.replaceState(null, "", `#${v}`);
   };
   const openKey = (p: Provider | null) => { setMenu(false); setKeyTarget(p); setKeyOpen(true); };
+  const updateOpenRouter = useCallback((count: number | null) => {
+    setOpenRouterModels(count);
+    if (count !== null) {
+      window.localStorage.setItem(OPENROUTER_ENTRY, "1");
+      setOpenRouterSaved(true);
+    }
+  }, []);
 
   const nav = (
     <nav aria-label="Studio" className="grid gap-1">
@@ -256,13 +263,7 @@ export function Studio() {
           <OpenRouterConnection
             saved={openRouterSaved}
             onProviders={() => go("providers")}
-            onConnection={(count) => {
-              setOpenRouterModels(count);
-              if (count !== null) {
-                window.localStorage.setItem(OPENROUTER_ENTRY, "1");
-                setOpenRouterSaved(true);
-              }
-            }}
+            onConnection={updateOpenRouter}
             onForget={() => {
               window.localStorage.removeItem(OPENROUTER_ENTRY);
               setOpenRouterSaved(false);

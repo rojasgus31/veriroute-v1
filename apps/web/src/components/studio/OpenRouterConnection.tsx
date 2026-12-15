@@ -1,16 +1,17 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MessageMarkdown } from "./chat/Markdown";
+import { forgetOpenRouterKey, loadOpenRouterKey, saveOpenRouterKey } from "./openRouterKeyStore";
 
 type Model = {
   id: string;
   name: string;
-  status: "free" | "paid" | "unknown" | "unsupported";
+  status: "free" | "paid" | "unknown" | "unsupported" | "retention_unavailable";
   input_per_million: number | null;
   output_per_million: number | null;
 };
@@ -31,12 +32,14 @@ const statusLabel = {
   paid: "Paid",
   unknown: "Price unavailable",
   unsupported: "Doesn’t support plain chat",
+  retention_unavailable: "No advertised retention-restricted route",
 };
+const PRIVACY_SETTING = "sunroute_openrouter_zdr";
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", maximumFractionDigits: 6,
 });
 
-async function request<T>(action: "models" | "chat", key: string, body?: object): Promise<T> {
+async function request<T>(action: "models" | "models?zdr=true" | "chat", key: string, body?: object): Promise<T> {
   const response = await fetch(`/v1/studio/openrouter/${action}`, {
     method: body ? "POST" : "GET",
     cache: "no-store",
@@ -60,6 +63,11 @@ function showPrice(value: number | null) {
   return dollars.format(value);
 }
 
+async function fetchModels(key: string, retention: boolean) {
+  const result = await request<{ data: Model[] }>(retention ? "models?zdr=true" : "models", key);
+  return result.data;
+}
+
 export function OpenRouterConnection({ saved, onConnection, onForget, onProviders }: {
   saved: boolean;
   onConnection: (count: number | null) => void;
@@ -73,7 +81,7 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<{ prompt: string; reply: string; receipt: Receipt }[]>([]);
   const [zdrRequested, setZdrRequested] = useState(false);
-  const [busy, setBusy] = useState<"catalog" | "chat" | null>(null);
+  const [busy, setBusy] = useState<"catalog" | "chat" | "disconnect" | null>("catalog");
   const [error, setError] = useState("");
   const term = query.trim().toLowerCase();
   const matching = models?.filter((model) => `${model.name} ${model.id}`.toLowerCase().includes(term)) ?? [];
@@ -81,22 +89,71 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
   const freeCount = models?.filter((model) => model.status === "free").length ?? 0;
   const promptTooLong = new TextEncoder().encode(prompt).length > 16_000;
 
-  async function connect(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!key.trim() || busy) return;
+  const applyModels = useCallback((data: Model[]) => {
+    setModels(data);
+    onConnection(data.filter((model) => model.status === "free").length);
+    setSelection((current) => data.some((model) => model.id === current && model.status === "free")
+      ? current : data.find((model) => model.status === "free")?.id ?? "");
+    setQuery("");
+  }, [onConnection]);
+
+  useEffect(() => {
+    let active = true;
+    const retention = localStorage.getItem(PRIVACY_SETTING) === "1";
+    setZdrRequested(retention);
+    void (async () => {
+      try {
+        const storedKey = await loadOpenRouterKey();
+        if (!active || !storedKey) return;
+        setKey(storedKey);
+        const data = await fetchModels(storedKey, retention);
+        if (active) applyModels(data);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Could not restore the OpenRouter connection");
+      } finally {
+        if (active) setBusy(null);
+      }
+    })();
+    return () => { active = false; };
+  }, [applyModels]);
+
+  async function updateModels(retention: boolean, saveKey: boolean) {
+    const secret = key.trim();
+    if (!secret || busy) return;
     setBusy("catalog");
+    setModels(null);
     setError("");
     try {
-      const { data } = await request<{ data: Model[] }>("models", key.trim());
-      setModels(data);
-      onConnection(data.filter((model) => model.status === "free").length);
-      setSelection((current) => data.some((model) => model.id === current && model.status === "free")
-        ? current : data.find((model) => model.status === "free")?.id ?? "");
-      setQuery("");
+      const data = await fetchModels(secret, retention);
+      if (saveKey) {
+        try {
+          await saveOpenRouterKey(secret);
+        } catch {
+          setError("Connected for this tab, but the browser couldn’t save the key. Use localhost or HTTPS with browser storage enabled.");
+        }
+      }
+      applyModels(data);
     } catch (err) {
       setModels(null);
       onConnection(null);
       setError(err instanceof Error ? err.message : "Could not load models");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function disconnect() {
+    setBusy("disconnect");
+    setError("");
+    try {
+      await forgetOpenRouterKey();
+      setKey("");
+      setModels(null);
+      setSelection("");
+      setMessages([]);
+      onForget();
+    } catch {
+      setError("Couldn’t remove the saved key from this browser. Try disconnecting again.");
     } finally {
       setBusy(null);
     }
@@ -128,7 +185,10 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
         <CardDescription>Find models and prices for your account. A successful connection adds OpenRouter to Your providers.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-5">
-        <form onSubmit={connect} className="grid gap-3">
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          void updateModels(zdrRequested, true);
+        }} className="grid gap-3">
           <label className="grid gap-2 text-sm">
             OpenRouter API key
             <Input type="password" autoComplete="off" spellCheck={false} required maxLength={128}
@@ -145,23 +205,21 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
             <Button type="submit" disabled={!key.trim() || !!busy}>
               {busy === "catalog" ? "Finding models…" : models ? "Refresh models" : "Find models"}
             </Button>
-            {(key || saved) && <Button type="button" variant="outline" disabled={!!busy} onClick={() => {
-              setKey("");
-              setModels(null);
-              setSelection("");
-              setMessages([]);
-              setError("");
-              onForget();
-            }}>Disconnect</Button>}
+            {(key || saved) && <Button type="button" variant="outline" disabled={!!busy} onClick={() => void disconnect()}>Disconnect</Button>}
             {models && <Button type="button" variant="ghost" onClick={onProviders}>Your providers</Button>}
           </div>
-          <p className="m-0 text-xs text-muted-foreground">The provider entry is saved in this browser. Your API key stays in memory; reload the page and you’ll need to reconnect.</p>
+          <p className="m-0 text-xs text-muted-foreground">The key is saved encrypted in this browser. SunRoute restores the connection and refreshes models when you return. Disconnect removes the saved key.</p>
         </form>
         <section aria-labelledby="openrouter-privacy" className="grid gap-2 rounded-lg border border-border p-4 text-sm">
           <h2 id="openrouter-privacy" className="m-0 font-medium">Prompt privacy</h2>
           <p className="m-0 text-muted-foreground">SunRoute forwards these prompts to OpenRouter and doesn’t save them to its database. OpenRouter and the serving provider apply their own policies. This connection has no independent retention audit.</p>
           <label className="flex items-start gap-2">
-            <input type="checkbox" checked={zdrRequested} onChange={(event) => setZdrRequested(event.target.checked)} disabled={!!busy} />
+            <input type="checkbox" checked={zdrRequested} onChange={(event) => {
+              const enabled = event.target.checked;
+              setZdrRequested(enabled);
+              localStorage.setItem(PRIVACY_SETTING, enabled ? "1" : "0");
+              if (models) void updateModels(enabled, false);
+            }} disabled={!!busy} />
             Request zero-data-retention routing
           </label>
           <p className="m-0 text-xs text-muted-foreground">This asks OpenRouter to restrict the route. Your OpenRouter settings can still allow Safety Retention. If no route meets your settings, the request fails. A reply is not proof that the prompt was never stored.</p>
@@ -186,7 +244,11 @@ export function OpenRouterConnection({ saved, onConnection, onForget, onProvider
             </select>
           </label>
           <p id="openrouter-prices" className="m-0 text-xs text-muted-foreground">
-            {matching.length ? "Prices are USD per million tokens. Paid models and models without a confirmed free price are disabled." : "No models match your search."}
+            {matching.length
+              ? zdrRequested
+                ? "Only free models with an advertised retention-restricted route can be selected. Live availability can still change."
+                : "Prices are USD per million tokens. Paid models and models without a confirmed free price are disabled."
+              : "No models match your search."}
           </p>
           <label className="grid gap-2 text-sm">Prompt
             <Textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask the selected free model" />

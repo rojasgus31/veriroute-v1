@@ -1,10 +1,11 @@
 //! A personal, key-backed OpenRouter connection, separate from the free marketplace.
 
+use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::{header, HeaderMap, StatusCode},
     Json,
 };
@@ -156,40 +157,63 @@ fn openrouter_key(headers: &HeaderMap) -> Result<String, GatewayError> {
     Ok(key)
 }
 
-async fn openrouter_json(key: &str, payload: Option<&Value>) -> Result<Value, GatewayError> {
+#[derive(Clone, Copy)]
+enum OpenRouterRequest<'a> {
+    AccountCatalog,
+    RetentionCatalog,
+    Chat(&'a Value),
+}
+
+fn upstream_status_error(status: StatusCode, request: OpenRouterRequest<'_>) -> GatewayError {
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => GatewayError::Unauthorized(
+            "OpenRouter rejected this API key or account permissions".into(),
+        ),
+        StatusCode::TOO_MANY_REQUESTS => GatewayError::RateLimited(
+            "OpenRouter is rate-limiting the request. Try again shortly or choose another free model.",
+        ),
+        StatusCode::NOT_FOUND => GatewayError::UpstreamFailure(match request {
+            OpenRouterRequest::Chat(body) if body["provider"]["zdr"] == true =>
+                "OpenRouter found no free route for this model with your retention settings. SunRoute kept your retention requirement. Choose another eligible model or review your OpenRouter privacy settings.",
+            OpenRouterRequest::Chat(_) =>
+                "OpenRouter found no eligible free route for this model and account. Choose another free model or refresh the list.",
+            _ => "OpenRouter’s model catalog is unavailable. Try refreshing the models.",
+        }.into()),
+        _ => GatewayError::UpstreamFailure(format!("OpenRouter returned HTTP {}", status.as_u16())),
+    }
+}
+
+async fn openrouter_json(
+    key: &str,
+    operation: OpenRouterRequest<'_>,
+) -> Result<Value, GatewayError> {
     let invalid =
         || GatewayError::UpstreamFailure("OpenRouter returned an incomplete response".into());
     let unavailable = || GatewayError::UpstreamFailure("Could not reach OpenRouter".into());
     let client = CLIENT.as_ref().map_err(|_| unavailable())?;
-    let request = match payload {
-        Some(body) => client.post(format!("{BASE}/chat/completions")).json(body),
-        None => client.get(format!("{BASE}/models/user")).query(&[
+    let request = match operation {
+        OpenRouterRequest::Chat(body) => client
+            .post(format!("{BASE}/chat/completions"))
+            .json(body)
+            .bearer_auth(key),
+        OpenRouterRequest::AccountCatalog => client
+            .get(format!("{BASE}/models/user"))
+            .query(&[
+                ("input_modalities", "text"),
+                ("output_modalities", "text"),
+                ("endpoints", "/api/v1/chat/completions"),
+            ])
+            .bearer_auth(key),
+        OpenRouterRequest::RetentionCatalog => client.get(format!("{BASE}/models")).query(&[
             ("input_modalities", "text"),
             ("output_modalities", "text"),
             ("endpoints", "/api/v1/chat/completions"),
+            ("zdr", "true"),
         ]),
     };
-    let response = request
-        .bearer_auth(key)
-        .send()
-        .await
-        .map_err(|_| unavailable())?;
-    match response.status() {
-        status if status.is_success() => {}
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            return Err(GatewayError::Unauthorized(
-                "OpenRouter rejected this API key or account permissions".into(),
-            ));
-        }
-        StatusCode::TOO_MANY_REQUESTS => {
-            return Err(GatewayError::RateLimited("OpenRouter is rate-limiting the request. Try again shortly or choose another free model."));
-        }
-        status => {
-            return Err(GatewayError::UpstreamFailure(format!(
-                "OpenRouter returned HTTP {}",
-                status.as_u16()
-            )))
-        }
+    let response = request.send().await.map_err(|_| unavailable())?;
+    if !response.status().is_success() {
+        return Err(upstream_status_error(response.status(), operation));
     }
     let mut chunks = response.bytes_stream();
     let mut bytes = BytesMut::new();
@@ -203,22 +227,57 @@ async fn openrouter_json(key: &str, payload: Option<&Value>) -> Result<Value, Ga
     serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 
-async fn account_catalog(key: &str) -> Result<Vec<CatalogModel>, GatewayError> {
-    catalog(&openrouter_json(key, None).await?).ok_or_else(|| {
-        GatewayError::UpstreamFailure("OpenRouter did not return a model catalog".into())
-    })
+fn restrict_to_retention_routes(
+    models: &mut [CatalogModel],
+    payload: &Value,
+) -> Result<(), GatewayError> {
+    let rows = payload["data"].as_array().ok_or_else(|| {
+        GatewayError::UpstreamFailure(
+            "OpenRouter did not return a retention-routing catalog".into(),
+        )
+    })?;
+    let ids: HashSet<_> = rows.iter().filter_map(|row| row["id"].as_str()).collect();
+    for model in models {
+        if model.status == "free" && !ids.contains(model.id.as_str()) {
+            model.status = "retention_unavailable";
+        }
+    }
+    Ok(())
+}
+
+async fn account_catalog(
+    key: &str,
+    zdr_requested: bool,
+) -> Result<Vec<CatalogModel>, GatewayError> {
+    let mut models = catalog(&openrouter_json(key, OpenRouterRequest::AccountCatalog).await?)
+        .ok_or_else(|| {
+            GatewayError::UpstreamFailure("OpenRouter did not return a model catalog".into())
+        })?;
+    if zdr_requested {
+        let routes = openrouter_json(key, OpenRouterRequest::RetentionCatalog).await?;
+        restrict_to_retention_routes(&mut models, &routes)?;
+        models.sort_by_key(|model| model.status != "free");
+    }
+    Ok(models)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CatalogOptions {
+    #[serde(default)]
+    zdr: bool,
 }
 
 pub(crate) async fn models(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(options): Query<CatalogOptions>,
 ) -> Result<([(header::HeaderName, &'static str); 1], Json<Value>), GatewayError> {
     let key = openrouter_key(&headers)?;
     let _permit = state
         .marketplace_slots
         .try_acquire()
         .map_err(|_| GatewayError::RateLimited("Too many connections; try again shortly"))?;
-    let models = account_catalog(&key).await?;
+    let models = account_catalog(&key, options.zdr).await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({"data": models})),
@@ -249,19 +308,23 @@ pub(crate) async fn chat(
         .marketplace_slots
         .try_acquire()
         .map_err(|_| GatewayError::RateLimited("Too many connections; try again shortly"))?;
-    let models = account_catalog(&key).await?;
+    let models = account_catalog(&key, input.zdr_requested).await?;
     if !models
         .iter()
         .any(|model| model.id == input.model && model.status == "free")
     {
         return Err(GatewayError::InvalidRequest(
-            "This model is not an available free chat model for your key".into(),
+            if input.zdr_requested {
+                "This model has no advertised free retention-restricted route for your key. Choose an eligible model and keep your privacy setting."
+            } else {
+                "This model is not an available free chat model for your key"
+            }.into(),
         ));
     }
     let started = Instant::now();
     let response = openrouter_json(
         &key,
-        Some(&chat_payload(&input.model, prompt, input.zdr_requested)),
+        OpenRouterRequest::Chat(&chat_payload(&input.model, prompt, input.zdr_requested)),
     )
     .await?;
     let result = chat_result(
@@ -371,5 +434,47 @@ mod tests {
         assert_eq!(result["receipt"]["zdr_requested"], true);
         assert_eq!(result["receipt"]["latency_ms"], 52);
         assert!(result["receipt"].get("verified_no_retention").is_none());
+    }
+
+    #[test]
+    fn retention_catalog_and_missing_route_keep_the_requested_policy() {
+        let rows = json!({"data": [
+            {"id":"test/with-route:free","pricing":{"prompt":"0","completion":"0"}},
+            {"id":"test/no-route:free","pricing":{"prompt":"0","completion":"0"}},
+            {"id":"test/paid","pricing":{"prompt":"0.000001","completion":"0"}},
+        ]});
+        let mut models = catalog(&rows).unwrap();
+        restrict_to_retention_routes(
+            &mut models,
+            &json!({"data":[{"id":"test/with-route:free"}]}),
+        )
+        .unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .find(|m| m.id == "test/with-route:free")
+                .unwrap()
+                .status,
+            "free"
+        );
+        assert_eq!(
+            models
+                .iter()
+                .find(|m| m.id == "test/no-route:free")
+                .unwrap()
+                .status,
+            "retention_unavailable"
+        );
+        assert_eq!(
+            models.iter().find(|m| m.id == "test/paid").unwrap().status,
+            "paid"
+        );
+        let error = upstream_status_error(
+            StatusCode::NOT_FOUND,
+            OpenRouterRequest::Chat(&chat_payload("test/no-route:free", "hi", true)),
+        );
+        assert!(error
+            .to_string()
+            .contains("kept your retention requirement"));
     }
 }
